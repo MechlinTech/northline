@@ -24,6 +24,10 @@ export function AuthCard({ initialMode }: { initialMode: AuthMode }) {
     if (!isLoading && isAuthenticated && !success) router.replace("/overview");
   }, [isLoading, isAuthenticated, success, router]);
 
+  useEffect(() => {
+    if (!isAuthenticated) queueMicrotask(() => setSuccess(null));
+  }, [isAuthenticated]);
+
   // Auto-dismiss the signup snackbar.
   useEffect(() => {
     if (!signupNotice) return;
