@@ -25,7 +25,7 @@ All background work runs in Celery workers with Redis broker; recovery sweeps ha
 | Gmail | OAuth (offline, refresh token encrypted), sync job alerts, extract jobs, match |
 | Applications | Per-user tracking, unique `user+job`, status transitions |
 | Stats | Aggregate counters (resumes, jobs, matches, applications, sync runs) |
-| Health | `/health` (liveness), `/health/db` (readiness + pgvector) |
+| Health | `/api/v1/health` (liveness), `/api/v1/health/db` (readiness + pgvector) |
 
 ## Tech Stack
 

@@ -40,7 +40,7 @@ Groq LLMs. Below is a high-level view of the system components and data flows.
   - `/gmail` — OAuth connect/callback/sync status
   - `/applications` — save jobs, status tracking
   - `/stats` — per-user counters
-  - `/health` — liveness + `/health/db` (pgvector readiness)
+  - `/api/v1/health` — liveness + `/api/v1/health/db` (pgvector readiness)
 
 - **Env-configurable**: `APP_NAME`, `APP_VERSION`, `CORS_ORIGINS`, all secrets via `.env`
 
@@ -207,7 +207,7 @@ future `job_matches` / `jobs` enhancements.
 | **Storage** | Supabase Storage (private bucket, signed URLs) |
 | **Auth** | JWT (HS256), Argon2, python-jose |
 | **Validation** | Pydantic 2, Ruff (lint/format) |
-| **Observability** | Structured logging, health endpoints (`/health`, `/health/db`) |
+| **Observability** | Structured logging, health endpoints (`/api/v1/health`, `/api/v1/health/db`) |
 | **Quality** | pytest (300+ tests), ruff (lint + format), mypy-ready types |
 | **Deployment** | Render (Web + Worker + Beat processes) |
 

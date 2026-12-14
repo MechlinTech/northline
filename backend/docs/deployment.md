@@ -56,7 +56,7 @@ docker compose up --build
 ```
 
 This starts `api` (http://localhost:8000), `worker` and `beat`. The API has a
-healthcheck on `/health`; the worker and beat wait for it before starting.
+healthcheck on `/api/v1/health`; the worker and beat wait for it before starting.
 
 Individual containers from the same image:
 
@@ -80,7 +80,7 @@ docker run --env-file .env northline-backend \
 Commit `render.yaml`, then in Render choose **New → Blueprint** and connect the
 repository. It creates:
 
-- `northline-api` — Docker web service, health check `/health`
+- `northline-api` — Docker web service, health check `/api/v1/health`
 - `northline-worker` — Docker worker running the Celery worker command
 - `northline-beat` — Docker worker running Celery beat
 
@@ -121,11 +121,12 @@ Both must match exactly (scheme, host, path, no trailing slash).
 
 ## Health checks
 
-- `GET /health` — liveness (no dependencies).
-- `GET /health/db` — readiness (runs `SELECT 1` and checks pgvector).
+- `GET /api/v1/health` — liveness (no dependencies).
+- `GET /api/v1/health/db` — readiness (runs `SELECT 1` and checks pgvector).
 
-Point the platform's health check at `/health`; the container's built-in
-`HEALTHCHECK` also probes it.
+Point the platform's health check at `/api/v1/health`; the container's built-in
+`HEALTHCHECK` and the Compose healthcheck also probe it. (The full application
+health routes live under the `/api/v1` prefix; there is no root-level `/health`.)
 
 ## Notes
 
