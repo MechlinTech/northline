@@ -97,13 +97,10 @@ export function SidebarContent({
         })}
       </nav>
 
-      {/* Bottom status widget */}
-      <div className="p-3.5">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-800">
-            Continuously indexing verified roles against your dossier.
-          </p>
-        </div>
+      <div className="px-5 py-4">
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          Continuously indexing verified roles against your dossier.
+        </p>
       </div>
     </div>
   );

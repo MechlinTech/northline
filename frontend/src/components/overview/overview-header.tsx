@@ -17,6 +17,7 @@ export function OverviewHeader({
         <h1 className="text-2xl leading-tight font-semibold tracking-tight text-black sm:text-3xl">
           Welcome back{name ? `, ${name}` : ""}
         </h1>
+        <p className="mt-1 text-sm text-slate-600">Your search at a glance.</p>
       </div>
 
       {showUpload && (

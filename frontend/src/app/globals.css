@@ -93,6 +93,11 @@ h2,
 h3 {
   font-family: var(--font-heading-stack);
   line-height: 1.2;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 button,
@@ -148,15 +153,44 @@ select:focus-visible {
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 20px rgba(15, 23, 42, 0.06);
-  transition: box-shadow 0.2s ease, transform 0.2s ease;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 6px 16px -4px rgba(15, 23, 42, 0.06);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
-.card-elevated:hover {
-  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 28px rgba(15, 23, 42, 0.09);
+
+/* Only interactive cards respond to hover; static panels stay still. */
+@media (hover: hover) {
+  a.card-elevated:hover,
+  button.card-elevated:hover {
+    border-color: var(--border-strong);
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 10px 24px -6px rgba(15, 23, 42, 0.1);
+  }
 }
 
 .auth-ambient {
   background-color: var(--background);
+  background-image:
+    radial-gradient(55rem 35rem at 88% -12%, rgba(15, 118, 110, 0.09), transparent 62%),
+    radial-gradient(45rem 30rem at -8% 108%, rgba(15, 23, 42, 0.05), transparent 60%);
+}
+
+/* Route-level entrance: content settles in instead of snapping. */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-enter {
+  animation: page-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
