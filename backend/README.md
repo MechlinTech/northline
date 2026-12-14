@@ -19,7 +19,7 @@ All background work runs in Celery workers with Redis broker; recovery sweeps ha
 | Area | Capability |
 |------|------------|
 | Auth | JWT (HS256), register/login/me, Argon2 password hashing |
-| Resumes | Upload (PDF/DOCX, 10 MB), Supabase Storage, async parsing, structured JSON output |
+| Resumes | Upload (PDF/DOCX, 10 MB), files stored as BYTEA in PostgreSQL, async parsing, structured JSON output |
 | Jobs | Normalized schema across providers, pgvector embeddings, upsert on `provider+external_id` |
 | Discovery | Per-resume queries → provider APIs → matching → ranked feed |
 | Gmail | OAuth (offline, refresh token encrypted), sync job alerts, extract jobs, match |
@@ -33,7 +33,7 @@ All background work runs in Celery workers with Redis broker; recovery sweeps ha
 - **DB**: PostgreSQL + pgvector, psycopg 3 + connection pool
 - **Queue**: Celery 5 + Redis (broker + results)
 - **AI**: Groq (primary), OpenAI embeddings (optional)
-- **Storage**: Supabase Storage (private bucket, signed URLs)
+- **Storage**: PostgreSQL `resume_files` (`BYTEA`), streamed by the API
 - **Auth**: JWT, Argon2, python-jose
 - **Validation**: Pydantic 2, pydantic-settings
 - **Observability**: Structured logging, health endpoints
@@ -52,7 +52,7 @@ pip install uv
 cp .env.example .env
 # edit .env — at minimum: DATABASE_URL, REDIS_URL, GROQ_API_KEY,
 # JWT_SECRET_KEY, TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID/SECRET,
-# CORS_ORIGINS, SUPABASE_*
+# CORS_ORIGINS
 
 # 4. Run database migrations (apply schema.sql + migrations/*.sql to your Postgres)
 
@@ -125,7 +125,7 @@ uv run ruff format --check .     # check only
 
 ## Deployment
 
-See [docs/deployment.md](docs/deployment.md) for Render, Vercel, Supabase setup.
+See [docs/deployment.md](docs/deployment.md) for the self-contained Docker Compose stack and Render setup.
 
 ## Environment Variables
 

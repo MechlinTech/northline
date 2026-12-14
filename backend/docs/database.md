@@ -1,9 +1,9 @@
 # Database
 
-PostgreSQL (Supabase/Neon) with the `pgvector` extension. Schema is defined in two places:
+PostgreSQL with the `pgvector` extension. Runs self-contained in Docker Compose (`pgvector/pgvector:pg16`), or on a managed provider such as Supabase/Neon. Schema is defined in two places:
 
-- `database/schema.sql` — the complete, consolidated DDL (run this once).
-- `database/migrations/001..008_*.sql` — incremental migrations (apply in order if starting from an empty DB).
+- `database/schema.sql` — the complete, consolidated DDL (run this once; Docker Compose loads it automatically on first start).
+- `database/migrations/001..011_*.sql` — incremental migrations (apply in order if starting from an empty DB).
 
 The application also creates the `vector` extension at startup (`CREATE EXTENSION IF NOT EXISTS vector`).
 
@@ -23,7 +23,9 @@ for f in database/migrations/*.sql; do
 done
 ```
 
-**Option C — use the Supabase SQL editor:** run `schema.sql` verbatim.
+**Option C — use the Supabase SQL editor (managed Supabase only):** run `schema.sql` verbatim.
+
+**Option D — Docker Compose:** `docker compose up` initialises an empty `postgres-data` volume with `schema.sql` on first start.
 
 ## Migrations
 
@@ -37,6 +39,9 @@ done
 | `006_add_gmail_connections.sql` | Create `gmail_connections` (encrypted refresh token) |
 | `007_add_gmail_ingestion.sql` | Add `last_synced_at`, `revoked_at` to `gmail_connections`; create `gmail_sync_runs`, `gmail_processed_messages` |
 | `008_add_applications.sql` | Create `applications` |
+| `009_add_cover_letters.sql` | Create `cover_letters` (one per application) |
+| `010_add_calendar.sql` | Create `calendar_connections`, `calendar_events` |
+| `011_add_resume_files.sql` | Create `resume_files` — resume file bytes (`BYTEA`), replaces Supabase Storage |
 
 ## Schema Reference
 
@@ -56,7 +61,7 @@ done
 |--------|------|-------|
 | `id` | UUID PK | |
 | `user_id` | UUID FK → users | `ON DELETE CASCADE` |
-| `file_name`, `storage_path`, `file_type`, `file_size` | TEXT, TEXT, TEXT, BIGINT | Supabase Storage path |
+| `file_type`, `file_size`, `file_name` | Metadata for the upload |
 | `description` | TEXT | User note |
 | `parse_status` | TEXT | CHECK in (`PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`), default `PENDING` |
 | `parsed_data` | JSONB | Structured parsed resume |
@@ -65,6 +70,16 @@ done
 | `parse_attempts` | INTEGER | Default 0 |
 
 Indexes: `idx_resumes_user_id`, `idx_resumes_user_created`, `idx_resumes_parse_status`.
+
+### `resume_files`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `resume_id` | UUID PK → resumes | `ON DELETE CASCADE` — one file per resume |
+| `content` | BYTEA NOT NULL | Raw PDF/DOCX bytes (max 10 MB) |
+| `created_at` | TIMESTAMPTZ | |
+
+Kept separate from `resumes` so metadata queries never read the blobs.
 
 ### `jobs`
 

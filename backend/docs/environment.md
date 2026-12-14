@@ -14,8 +14,8 @@ These must be set; the app will fail to start or behave incorrectly without them
 
 | Variable | Description | Example / Notes |
 |----------|-------------|-----------------|
-| `DATABASE_URL` | PostgreSQL connection string. Supports Supabase pooler, Neon, local. `postgresql://`, `postgres://` and `postgresql+psycopg://` are all accepted (normalized at startup). | `postgresql+psycopg://user:pass@host:6543/postgres` |
-| `REDIS_URL` | Redis broker + results URL. Credentials via env; do not hardcode. | `rediss://default:pass@host:6379/0` |
+| `DATABASE_URL` | PostgreSQL connection string. With Compose, `postgresql://northline:northline@db:5432/northline`; managed providers and local installs work too. `postgresql://`, `postgres://` and `postgresql+psycopg://` are all accepted (normalized at startup). | `postgresql://northline:northline@db:5432/northline` |
+| `REDIS_URL` | Celery broker + result backend. Compose default `redis://redis:6379/0`. | `rediss://default:pass@host:6379/0` |
 | `GROQ_API_KEY` | Groq API key (primary LLM). | `gsk_...` |
 | `JWT_SECRET_KEY` | HS256 signing key for JWTs. Generate: `openssl rand -hex 32`. | 64 hex chars |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for encrypting Google refresh tokens at rest. | 44-char url-safe base64 |
@@ -24,9 +24,6 @@ These must be set; the app will fail to start or behave incorrectly without them
 | `GMAIL_REDIRECT_URI` | OAuth callback URI. **Must match Google Cloud Console exactly.** The calendar callback is derived from this value. | `https://api.yourapp.com/api/v1/gmail/callback` |
 | `FRONTEND_URL` | Frontend origin that OAuth callbacks redirect to. | `https://app.yourapp.com` |
 | `CORS_ORIGINS` | JSON array of allowed frontend origins. | `["https://app.yourapp.com"]` |
-| `SUPABASE_URL` | Supabase project URL. | `https://xxx.supabase.co` |
-| `SUPABASE_PUBLISHABLE_KEY` | Supabase anon/publishable key. (`SUPABASE_ANON_KEY` also accepted.) | `eyJ...` |
-| `SUPABASE_SECRET_KEY` | Supabase service-role/secret key. **Server only.** (`SUPABASE_SERVICE_ROLE_KEY` also accepted.) | `eyJ...` |
 
 ## Optional / Tuning Variables
 
@@ -70,8 +67,8 @@ cp .env.example .env
 Minimum required for local dev:
 
 ```env
-DATABASE_URL=postgresql+psycopg://user:pass@host:6543/postgres
-REDIS_URL=redis://localhost:6379/0
+DATABASE_URL=postgresql://northline:northline@db:5432/northline
+REDIS_URL=redis://redis:6379/0
 GROQ_API_KEY=gsk_...
 JWT_SECRET_KEY=your-local-secret-change-in-production
 TOKEN_ENCRYPTION_KEY=your-fernet-key
@@ -80,10 +77,9 @@ GMAIL_CLIENT_SECRET=your-google-client-secret
 GMAIL_REDIRECT_URI=http://localhost:8000/api/v1/gmail/callback
 FRONTEND_URL=http://localhost:3000
 CORS_ORIGINS='["http://localhost:3000"]'
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_PUBLISHABLE_KEY=your-publishable-key
-SUPABASE_SECRET_KEY=your-secret-key
 ```
+
+Resume files are stored in PostgreSQL (`resume_files`); no object-storage credentials are needed.
 
 ## Docker / Production
 
@@ -97,11 +93,10 @@ generic Docker commands.
 - [ ] `GMAIL_REDIRECT_URI` matches Google Cloud Console exactly; the calendar `/api/v1/calendar/callback` URI is registered too
 - [ ] `CORS_ORIGINS` is the exact frontend origin (no trailing slash)
 - [ ] `FRONTEND_URL` is the frontend origin
-- [ ] `DATABASE_URL` uses the managed pooler if available (e.g. Supabase `...pooler.supabase.com:6543`)
+- [ ] `DATABASE_URL` points at a Postgres with `pgvector` (the compose `db` service, or a managed pooler)
 - [ ] `REDIS_URL` uses TLS (`rediss://`) for managed Redis (Render, Upstash, etc.)
 - [ ] `JWT_SECRET_KEY` is 64+ random hex chars, unique per environment
 - [ ] `TOKEN_ENCRYPTION_KEY` is a valid Fernet key (32 url-safe base64 bytes)
-- [ ] `SUPABASE_SECRET_KEY` is never exposed to the frontend
 - [ ] `.env` is in `.gitignore` and `.dockerignore` (both are by default)
 
 ## Generating Keys

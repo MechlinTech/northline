@@ -45,7 +45,7 @@ async def upload_resume(
     """Upload a PDF or DOCX resume and queue automatic parsing.
 
     - Validates file type (PDF/DOCX), size (max 10 MB), extension, and magic bytes.
-    - Stores file in private Supabase Storage bucket.
+    - Stores the file bytes in PostgreSQL (``resume_files``).
     - Persists metadata in PostgreSQL with ``parse_status=PENDING``.
     - Enqueues a Celery task; the persisted PENDING status is the source of truth.
     """
@@ -160,7 +160,7 @@ async def delete_resume(
     user_id: str = Depends(_get_require_auth()),
     service: ResumeService = Depends(_get_service),
 ):
-    """Delete a resume (storage file + DB metadata)."""
+    """Delete a resume (DB metadata + stored file)."""
     try:
         service.delete_resume(user_id, resume_id)
     except ValueError as e:
@@ -177,22 +177,15 @@ async def download_resume(
     user_id: str = Depends(_get_require_auth()),
     service: ResumeService = Depends(_get_service),
 ):
-    """Download a resume file from private Supabase Storage."""
+    """Download a resume file from PostgreSQL storage."""
     try:
+        content = service.get_resume_content(user_id, resume_id)
         meta = service.get_resume(user_id, resume_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
-    # Download from Supabase Storage
-    storage_result = service._storage.download(meta["storage_path"])
-    if not storage_result.success:
-        raise HTTPException(status_code=502, detail="Failed to download from storage")
-
     # Stream the file back to the client
     headers = {"Content-Disposition": f'inline; filename="{meta["file_name"]}"'}
-    content = storage_result.path
-    if isinstance(content, str):
-        content = content.encode()
     return StreamingResponse(
         iter([content]),
         media_type=meta["file_type"],

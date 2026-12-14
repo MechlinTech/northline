@@ -10,7 +10,6 @@ resume.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
 
 from psycopg.types.json import Jsonb
 
@@ -21,9 +20,6 @@ from app.modules.resumes.parsing import (
     parse_resume_text,
 )
 from app.modules.resumes.schemas import ParseStatus
-
-if TYPE_CHECKING:
-    from app.modules.resumes.service import StorageClient
 
 
 class ParseInProgressError(Exception):
@@ -56,9 +52,6 @@ def _parse_row_to_dict(row) -> dict | None:
 
 class ResumeParsingService:
     """Extract and persist structured data from stored resume files."""
-
-    def __init__(self, storage: StorageClient) -> None:
-        self._storage = storage
 
     def request_parse(self, user_id: str, resume_id: str) -> dict:
         """Mark a resume for parsing and return its current parse state.
@@ -122,7 +115,7 @@ class ResumeParsingService:
 
         return _parse_row_to_dict(row)
 
-    def _claim_job(self, resume_id: str) -> tuple[str, str, str] | None:
+    def _claim_job(self, resume_id: str) -> tuple[str, str] | None:
         """Atomically transition a queued/failed job to ``PROCESSING``."""
 
         with get_db_connection() as conn, conn.cursor() as cur:
@@ -135,7 +128,7 @@ class ResumeParsingService:
                     parse_started_at = now(),
                     updated_at = now()
                 WHERE id = %s AND parse_status IN (%s, %s)
-                RETURNING storage_path, file_type, file_name
+                RETURNING file_type, file_name
                 """,
                 (
                     ParseStatus.PROCESSING.value,
@@ -149,7 +142,21 @@ class ResumeParsingService:
 
         if row is None:
             return None
-        return str(row[0]), str(row[1]), str(row[2])
+        return str(row[0]), str(row[1])
+
+    def _load_content(self, resume_id: str) -> bytes:
+        """Read the stored file bytes; parsing jobs are app-wide, not per user."""
+
+        with get_db_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT content FROM resume_files WHERE resume_id = %s",
+                (resume_id,),
+            )
+            row = cur.fetchone()
+
+        if row is None:
+            raise ResumeParsingError("Stored resume file not found")
+        return bytes(row[0])
 
     def _mark_completed(self, resume_id: str, parsed_data: dict) -> None:
         with get_db_connection() as conn, conn.cursor() as cur:
@@ -196,14 +203,11 @@ class ResumeParsingService:
             # Another worker/request already claimed or completed this job.
             return None
 
-        storage_path, file_type, file_name = claimed
+        file_type, file_name = claimed
 
         try:
-            download = self._storage.download(storage_path)
-            if not download.success:
-                raise ResumeParsingError(download.error or "Failed to download resume file")
-
-            text = extract_text(download.path, file_type, file_name)
+            content = self._load_content(resume_id)
+            text = extract_text(content, file_type, file_name)
             parsed = parse_resume_text(text)
             parsed_data = parsed.model_dump(mode="json")
             self._mark_completed(resume_id, parsed_data)

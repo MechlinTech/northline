@@ -24,7 +24,9 @@ Groq LLMs. Below is a high-level view of the system components and data flows.
           │    gmail_sync_task ─────────────────────▶ │ gmail_sync_service
           ▼
 +-------------------+          async SQL           +-------------------+
-|  PostgreSQL + pgvector │  (source of truth)    |  Supabase Storage  |
+|  PostgreSQL + pgvector │  (source of truth)    |  Redis (broker)    |
+|  users · resumes · job ·│                       |  Celery tasks      |
+|  resume_files (BYTEA)  │                        |  dedup locks       |
 +-------------------+                           +-------------------+
 ```
 
@@ -113,12 +115,13 @@ future `job_matches` / `jobs` enhancements.
 - **Token encryption**: Fernet key (`TOKEN_ENCRYPTION_KEY`) for Gmail refresh
   tokens at rest
 
-### Storage (Supabase)
+### Storage (PostgreSQL)
 
-- **Private bucket**: resumes stored at paths like `resumes/<user_id>/<filename>`
-- **Signed URLs**: 24h validity for downloads
+- **BYTEA in `resume_files`**: one row per resume (`resume_id` PK, `ON DELETE CASCADE`),
+  kept in its own table so metadata queries never read the blobs
+- **Same transaction**: metadata and bytes are written together; delete removes both
+- **Downloads**: streamed by `GET /resumes/{id}/download`, scoped to the owner
 - **File types**: PDF/DOCX, max 10 MB
-- **Service role key** in `.env` for server-side ops only
 
 ### Auth (JWT + Argon2)
 
@@ -131,7 +134,7 @@ future `job_matches` / `jobs` enhancements.
 
 ```text
 1. POST /resumes → FastAPI upload endpoint
-   → service.upload_resume() → Supabase Storage + DB row (parse_status=PENDING)
+   → service.upload_resume() → resumes row + resume_files bytes (parse_status=PENDING)
 
 2. enqueue_resume_parse(resume_id) → Redis dedup lock → Celery task.delay()
    → parse_resume_task() → resume_service.parse_resume(resume_id)
@@ -192,7 +195,7 @@ future `job_matches` / `jobs` enhancements.
 - **React + TypeScript** SPA; consumes `/api/v1/*` endpoints
 - **Auth**: JWT stored in `localStorage`; `require_auth` middleware sets `user_id` in context
 - **Real-time polling**: stats, recommended jobs, discovery run status (GET endpoints)
-- **File upload**: signed URL from Supabase Storage; multipart/form-data upload
+- **File upload**: multipart/form-data to `/resumes`; bytes stored in PostgreSQL
 - **OAuth**: redirect flow via `/gmail/connect` → Google → `/gmail/callback` → 303 redirect to `/settings?gmail=connected`
 - **Responsive**: dashboard sidebar, jobs feed, applications kanban, resume list with parse status
 
@@ -202,9 +205,9 @@ future `job_matches` / `jobs` enhancements.
 |-------|-----------|
 | **Web API** | FastAPI 0.115, Uvicorn, Pydantic 2, pydantic-settings |
 | **Background** | Celery 5, Redis (broker + results), `--pool=solo` |
-| **Database** | PostgreSQL (Supabase/Neon), `pgvector`, psycopg 3 + connection pool |
+| **Database** | PostgreSQL (self-hosted via Compose, or managed Supabase/Neon), `pgvector`, psycopg 3 + connection pool |
 | **AI** | Groq (primary LLM), OpenAI embeddings (optional) |
-| **Storage** | Supabase Storage (private bucket, signed URLs) |
+| **Storage** | Resume files as `BYTEA` in PostgreSQL (`resume_files`) |
 | **Auth** | JWT (HS256), Argon2, python-jose |
 | **Validation** | Pydantic 2, Ruff (lint/format) |
 | **Observability** | Structured logging, health endpoints (`/api/v1/health`, `/api/v1/health/db`) |
@@ -238,7 +241,7 @@ User ──▶ FastAPI ──▶ Service ──▶ Redis lock ──▶ Celery t
 ### Data Lifecycle (resume → jobs → matches)
 
 ```
-Upload PDF ──▶ Supabase Storage ──▶ DB row PENDING
+Upload PDF ──▶ DB rows (resumes + resume_files) PENDING
    │
    └─▶ Celery parse_task ──▶ Groq LLM ──▶ DB row COMPLETED + parsed_data JSONB
                                    │
@@ -266,9 +269,9 @@ Upload PDF ──▶ Supabase Storage ──▶ DB row PENDING
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for Gmail refresh tokens | — |
 | `GMAIL_CLIENT_ID/SECRET` | Google OAuth credentials | — |
 | `GMAIL_REDIRECT_URI` | OAuth callback URI | `http://localhost:8000/api/v1/gmail/callback` |
+| `FRONTEND_URL` | OAuth callback redirect target | `http://localhost:3000` |
 | `CORS_ORIGINS` | Allowed frontend origins | `["http://localhost:3000"]` |
 | `APP_NAME`, `APP_VERSION` | App metadata | `"NorthLine"` / `"1.0.0"` |
-| `SUPABASE_URL/ANON_KEY/SA_ROLE_KEY` | Storage / RLS | — |
 | `discovery_max_queries`, `discovery_max_pages` | Provider API caps | `4`, `3` |
 | `gmail_sync_days`, `gmail_sync_max_messages` | Mailbox scan limits | `30`, `100` |
 

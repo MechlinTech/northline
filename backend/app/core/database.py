@@ -12,7 +12,8 @@ def _build_database_url() -> str:
     """Build the PostgreSQL connection string from configuration.
 
     Precedence:
-        1. ``DATABASE_URL`` environment variable (explicit, e.g. Supabase pooler).
+        1. ``DATABASE_URL`` environment variable (explicit, e.g. the compose
+           ``db`` service or a managed pooler).
         2. ``settings.database_url`` fallback (local development).
 
     The result is only used internally and is never logged or returned.

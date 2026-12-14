@@ -1,88 +1,11 @@
-import contextlib
 from datetime import UTC, datetime
 
-import httpx
-
-from app.core.config import settings
 from app.core.database import get_db_connection
 from app.modules.resumes.parse_service import ResumeParsingService
 from app.modules.resumes.parsing import (
-    DOCX_MIME,
     ResumeParsingError,
     validate_resume_file,
 )
-
-
-class StorageResult:
-    def __init__(self, success: bool, path: str | None, error: str | None) -> None:
-        self.success = success
-        self.path = path
-        self.error = error
-
-
-class StorageClient:
-    """Minimal Supabase Storage REST API client.
-
-    Uses the service_role key for private bucket operations.
-    All paths are user-owned and kept private; no public URLs are generated.
-    """
-
-    def __init__(self) -> None:
-        self._base_url = (settings.supabase_url or "").rstrip("/")
-        self._key = settings.supabase_service_role_key
-        self._bucket = "resumes"
-        self._client = httpx.Client(timeout=60.0)
-
-    def _auth_headers(self) -> dict:
-        return {
-            "Authorization": f"Bearer {self._key}",
-            "apikey": self._key or "",
-        }
-
-    def upload(self, path: str, content: bytes, content_type: str) -> StorageResult:
-        """Upload content to the private bucket at the given path."""
-        url = f"{self._base_url}/storage/v1/object/{self._bucket}/{path}"
-        headers = {**self._auth_headers(), "Content-Type": content_type}
-        response = self._client.put(url, content=content, headers=headers)
-        if response.status_code not in (200, 201):
-            return StorageResult(
-                success=False,
-                path=None,
-                error=f"Storage upload failed: {response.status_code} {response.text}",
-            )
-        return StorageResult(success=True, path=path, error=None)
-
-    def delete(self, path: str) -> StorageResult:
-        """Delete an object from the private bucket."""
-        url = f"{self._base_url}/storage/v1/object/{self._bucket}/{path}"
-        headers = self._auth_headers()
-        response = self._client.delete(url, headers=headers)
-        if response.status_code not in (200, 204):
-            return StorageResult(
-                success=False,
-                path=None,
-                error=f"Storage delete failed: {response.status_code} {response.text}",
-            )
-        return StorageResult(success=True, path=path, error=None)
-
-    def download(self, path: str) -> StorageResult:
-        """Download an object from the private bucket, returning raw bytes."""
-        url = f"{self._base_url}/storage/v1/object/{self._bucket}/{path}"
-        headers = self._auth_headers()
-        response = self._client.get(url, headers=headers)
-        if response.status_code not in (200,):
-            return StorageResult(
-                success=False,
-                path=None,
-                error=f"Storage download failed: {response.status_code} {response.text}",
-            )
-        return StorageResult(success=True, path=response.content, error=None)
-
-    def close(self) -> None:
-        self._client.close()
-
-
-storage_client = StorageClient()
 
 
 def _validate_resume_file(
@@ -106,41 +29,22 @@ def _validate_resume_file(
         raise ValueError(str(exc)) from exc
 
 
-def _generate_storage_path(
-    user_id: str, original_filename: str, file_type: str | None = None
-) -> str:
-    """Generate a safe, unique storage path using user ID and UUID.
-
-    Format: ``{user_id}/{uuid}.{ext}`` — never trusts the original filename.
-    """
-    import uuid
-
-    _, ext = (
-        original_filename.rsplit(".", 1) if "." in original_filename else (original_filename, "")
-    )
-    safe_ext = ext.lower()
-    if safe_ext not in ("pdf", "docx"):
-        safe_ext = "docx" if file_type == DOCX_MIME else "pdf"
-    unique_name = f"{uuid.uuid4()}.{safe_ext}"
-    return f"{user_id}/{unique_name}"
-
-
 def _row_to_dict(row) -> dict | None:
+    """Map a resume row (id, user_id, file_name, file_type, file_size, ...)."""
     if row is None:
         return None
-    parse_status = row[9] if len(row) > 9 else "PENDING"
-    parse_error = row[10] if len(row) > 10 else None
-    parsed_at = row[11] if len(row) > 11 else None
+    parse_status = row[8] if len(row) > 8 else "PENDING"
+    parse_error = row[9] if len(row) > 9 else None
+    parsed_at = row[10] if len(row) > 10 else None
     return {
         "id": str(row[0]),
         "user_id": str(row[1]),
         "file_name": row[2],
-        "storage_path": row[3],
-        "file_type": row[4],
-        "file_size": row[5],
-        "description": row[6],
-        "created_at": row[7].isoformat() if row[7] else None,
-        "updated_at": row[8].isoformat() if row[8] else None,
+        "file_type": row[3],
+        "file_size": row[4],
+        "description": row[5],
+        "created_at": row[6].isoformat() if row[6] else None,
+        "updated_at": row[7].isoformat() if row[7] else None,
         "parse_status": parse_status,
         "parse_error": parse_error,
         "parsed_at": parsed_at.isoformat() if parsed_at else None,
@@ -151,8 +55,7 @@ class ResumeService:
     """Business logic for resume upload and management."""
 
     def __init__(self) -> None:
-        self._storage = storage_client
-        self._parser = ResumeParsingService(self._storage)
+        self._parser = ResumeParsingService()
 
     def upload_resume(
         self,
@@ -166,47 +69,34 @@ class ResumeService:
 
         Returns dict with resume metadata (including DB-generated ID and
         ``parse_status=PENDING``). Raises ValueError on validation failure.
-        Raises RuntimeError on storage or database failure.
+        Raises RuntimeError on database failure.
         """
         # Validate the file and normalise its MIME type.
         file_type = _validate_resume_file(
             content, file_type, max_size=10 * 1024 * 1024, file_name=file_name
         )
 
-        # Generate safe storage path
-        storage_path = _generate_storage_path(user_id, file_name, file_type)
-
-        # Upload to Supabase Storage
-        storage_result = self._storage.upload(
-            path=storage_path,
-            content=content,
-            content_type=file_type,
-        )
-        if not storage_result.success:
-            raise RuntimeError(storage_result.error)
-
         # Compute timestamps
         now_iso = datetime.now(UTC).isoformat()
 
-        # Persist metadata in PostgreSQL. New resumes start in PENDING so the
-        # background parser can pick them up after the response is sent.
+        # Metadata row and bytes are written in one transaction, so a failure
+        # leaves neither behind. New resumes start PENDING for the parser.
         try:
             with get_db_connection() as conn, conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO resumes (
-                        id, user_id, file_name, storage_path, file_type, file_size,
+                        id, user_id, file_name, file_type, file_size,
                         description, created_at, updated_at, parse_status
                     )
-                    VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
-                    RETURNING id, user_id, file_name, storage_path, file_type, file_size,
+                    VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, 'PENDING')
+                    RETURNING id, user_id, file_name, file_type, file_size,
                               description, created_at, updated_at, parse_status,
                               parse_error, parsed_at
                     """,
                     (
                         user_id,
                         file_name,
-                        storage_path,
                         file_type,
                         len(content),
                         description,
@@ -215,12 +105,13 @@ class ResumeService:
                     ),
                 )
                 row = cur.fetchone()
+                cur.execute(
+                    "INSERT INTO resume_files (resume_id, content) VALUES (%s, %s)",
+                    (row[0], content),
+                )
                 conn.commit()
         except Exception as e:
-            # Best effort: clean up the uploaded file from storage since DB insert failed
-            with contextlib.suppress(Exception):
-                self._storage.delete(storage_path)
-            raise RuntimeError(f"Failed to save resume metadata: {e}") from e
+            raise RuntimeError(f"Failed to save resume: {e}") from e
 
         return _row_to_dict(row)
 
@@ -245,7 +136,7 @@ class ResumeService:
         with get_db_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, user_id, file_name, storage_path, file_type, file_size,
+                SELECT id, user_id, file_name, file_type, file_size,
                        description, created_at, updated_at, parse_status,
                        parse_error, parsed_at
                 FROM resumes
@@ -263,7 +154,7 @@ class ResumeService:
         with get_db_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, user_id, file_name, storage_path, file_type, file_size,
+                SELECT id, user_id, file_name, file_type, file_size,
                        description, created_at, updated_at, parse_status,
                        parse_error, parsed_at
                 FROM resumes
@@ -278,6 +169,25 @@ class ResumeService:
 
         return _row_to_dict(row)
 
+    def get_resume_content(self, user_id: str, resume_id: str) -> bytes:
+        """Return the stored file bytes for an owned resume."""
+        with get_db_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT f.content
+                FROM resume_files f
+                JOIN resumes r ON r.id = f.resume_id
+                WHERE r.id = %s AND r.user_id = %s
+                """,
+                (resume_id, user_id),
+            )
+            row = cur.fetchone()
+
+        if row is None:
+            raise ValueError("Resume file not found")
+
+        return bytes(row[0])
+
     def update_description(self, user_id: str, resume_id: str, description: str | None) -> dict:
         """Update resume description. description can be a string or None (to clear it)."""
         with get_db_connection() as conn, conn.cursor() as cur:
@@ -286,7 +196,7 @@ class ResumeService:
                 UPDATE resumes
                 SET description = %s, updated_at = now()
                 WHERE id = %s AND user_id = %s
-                RETURNING id, user_id, file_name, storage_path, file_type, file_size,
+                RETURNING id, user_id, file_name, file_type, file_size,
                           description, created_at, updated_at, parse_status,
                           parse_error, parsed_at
                 """,
@@ -301,32 +211,15 @@ class ResumeService:
         return _row_to_dict(row)
 
     def delete_resume(self, user_id: str, resume_id: str) -> None:
-        """Delete a resume: remove file from storage first, then DB metadata.
-
-        Order: storage first, then DB. If storage delete fails, DB record stays.
-        If DB delete fails after storage delete, there's an orphaned file.
-        """
-        # Fetch the storage path first
-        resume_meta = self.get_resume(user_id, resume_id)
-
-        storage_path = resume_meta["storage_path"]
-
-        # Delete from storage
-        storage_result = self._storage.delete(path=storage_path)
-        if not storage_result.success:
-            # Storage delete failed — leave DB record intact, propagate error
-            raise RuntimeError(f"Failed to delete file from storage: {storage_result.error}")
-
-        # Delete from database
+        """Delete a resume; the file row is removed by the FK cascade."""
         with get_db_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM resumes WHERE id = %s AND user_id = %s",
                 (resume_id, user_id),
             )
+            if cur.rowcount == 0:
+                raise ValueError("Resume not found or access denied")
             conn.commit()
-
-    def close(self) -> None:
-        self._storage.close()
 
 
 resume_service = ResumeService()

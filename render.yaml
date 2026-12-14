@@ -1,5 +1,5 @@
 # This file defines the backend services deployed to Render from GitHub.
-# Database and object storage stay on Supabase; Redis is an external instance.
+# Database (PostgreSQL + pgvector) and Redis are managed services; resume files are stored in PostgreSQL, so there is no object-storage dependency.
 # Secrets are set in the Render dashboard or a shared environment group —
 # never committed here.
 #
@@ -24,8 +24,7 @@ envVarGroups:
       # Set the rest in the dashboard when prompted:
       # DATABASE_URL, REDIS_URL, GROQ_API_KEY, JWT_SECRET_KEY,
       # TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET,
-      # GMAIL_REDIRECT_URI, FRONTEND_URL, CORS_ORIGINS,
-      # SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY
+      # GMAIL_REDIRECT_URI, FRONTEND_URL, CORS_ORIGINS
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
@@ -45,12 +44,6 @@ envVarGroups:
       - key: FRONTEND_URL
         sync: false
       - key: CORS_ORIGINS
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_PUBLISHABLE_KEY
-        sync: false
-      - key: SUPABASE_SECRET_KEY
         sync: false
 
 services:

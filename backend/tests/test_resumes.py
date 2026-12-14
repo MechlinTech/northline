@@ -28,7 +28,6 @@ def _make_resume_data(**overrides):
         "id": "resume-uuid-1",
         "user_id": TEST_USER_ID,
         "file_name": "resume.pdf",
-        "storage_path": f"{TEST_USER_ID}/uuid1.pdf",
         "file_type": "application/pdf",
         "file_size": 1024,
         "description": None,
@@ -44,7 +43,29 @@ def _pdf_file():
     return ("resume.pdf", content, "application/pdf")
 
 
-# 1. Successful resume upload
+# 16. Download streams the exact stored bytes for the owner
+def test_download_returns_stored_bytes(client):
+    mock = MagicMock()
+    mock.get_resume.return_value = _make_resume_data()
+    mock.get_resume_content.return_value = _pdf_file()[1]
+    with patch("app.modules.resumes.routes._resume_service", mock):
+        response = client.get("/api/v1/resumes/resume-uuid-1/download")
+    assert response.status_code == 200
+    assert response.content == _pdf_file()[1]
+    assert response.headers["content-type"].startswith("application/pdf")
+    mock.get_resume_content.assert_called_once_with(TEST_USER_ID, "resume-uuid-1")
+
+
+# 17. Download of another user's resume -> 404 and no bytes read
+def test_download_other_user_resume_not_found(client):
+    mock = MagicMock()
+    mock.get_resume_content.side_effect = ValueError("Resume file not found")
+    with patch("app.modules.resumes.routes._resume_service", mock):
+        response = client.get("/api/v1/resumes/resume-uuid-1/download")
+    assert response.status_code == 404
+
+
+# 18. Successful resume upload
 def test_upload_success(client):
     mock = MagicMock()
     mock.upload_resume.return_value = _make_resume_data(

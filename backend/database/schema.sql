@@ -1,3 +1,7 @@
+-- Extensions
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS vector;
+
 -- Users table
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -13,7 +17,6 @@ CREATE TABLE resumes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     file_name TEXT NOT NULL,
-    storage_path TEXT NOT NULL,
     file_type TEXT NOT NULL,
     file_size BIGINT NOT NULL,
     description TEXT,
@@ -209,3 +212,9 @@ CREATE TABLE calendar_events (
 
 CREATE INDEX idx_calendar_events_user_start ON calendar_events(user_id, starts_at);
 CREATE INDEX idx_calendar_events_application ON calendar_events(application_id);
+
+CREATE TABLE resume_files (
+    resume_id UUID PRIMARY KEY REFERENCES resumes(id) ON DELETE CASCADE,
+    content BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

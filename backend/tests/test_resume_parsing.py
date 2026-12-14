@@ -19,7 +19,7 @@ from app.modules.resumes.parsing import (
     parse_resume_text_heuristic,
 )
 from app.modules.resumes.schemas import ParseStatus, ResumeExtraction
-from app.modules.resumes.service import StorageResult, _validate_resume_file
+from app.modules.resumes.service import _validate_resume_file
 
 TEST_USER_ID = "user-1"
 
@@ -40,7 +40,6 @@ def _make_resume_data(**overrides):
         "id": "resume-uuid-1",
         "user_id": TEST_USER_ID,
         "file_name": "resume.docx",
-        "storage_path": f"{TEST_USER_ID}/uuid1.docx",
         "file_type": DOCX_MIME,
         "file_size": 1024,
         "description": None,
@@ -519,23 +518,19 @@ def test_parse_endpoints_require_authentication():
 
 
 def test_parse_service_skips_job_already_claimed():
-    storage = MagicMock()
-    service = ResumeParsingService(storage)
+    service = ResumeParsingService()
 
-    with patch.object(service, "_claim_job", return_value=None):
+    with (
+        patch.object(service, "_claim_job", return_value=None),
+        patch.object(service, "_load_content") as load,
+    ):
         assert service.parse_resume("resume-uuid-1") is None
 
-    storage.download.assert_not_called()
+    load.assert_not_called()
 
 
 def test_parse_service_marks_completed_on_success():
-    storage = MagicMock()
-    storage.download.return_value = StorageResult(
-        success=True,
-        path=_make_pdf("Jane Doe jane@example.com Skills Python, FastAPI"),
-        error=None,
-    )
-    service = ResumeParsingService(storage)
+    service = ResumeParsingService()
     extraction = ResumeExtraction(
         name="Jane Doe",
         email="jane@example.com",
@@ -543,10 +538,11 @@ def test_parse_service_marks_completed_on_success():
     )
 
     with (
+        patch.object(service, "_claim_job", return_value=(PDF_MIME, "resume.pdf")),
         patch.object(
             service,
-            "_claim_job",
-            return_value=(f"{TEST_USER_ID}/uuid1.pdf", PDF_MIME, "resume.pdf"),
+            "_load_content",
+            return_value=_make_pdf("Jane Doe jane@example.com Skills Python, FastAPI"),
         ),
         patch(
             "app.modules.resumes.parsing.ai_client.generate_structured",
@@ -564,19 +560,14 @@ def test_parse_service_marks_completed_on_success():
 
 
 def test_parse_service_marks_failed_when_ai_extraction_fails():
-    storage = MagicMock()
-    storage.download.return_value = StorageResult(
-        success=True,
-        path=_make_pdf("Jane Doe jane@example.com"),
-        error=None,
-    )
-    service = ResumeParsingService(storage)
+    service = ResumeParsingService()
 
     with (
+        patch.object(service, "_claim_job", return_value=(PDF_MIME, "resume.pdf")),
         patch.object(
             service,
-            "_claim_job",
-            return_value=(f"{TEST_USER_ID}/uuid1.pdf", PDF_MIME, "resume.pdf"),
+            "_load_content",
+            return_value=_make_pdf("Jane Doe jane@example.com"),
         ),
         patch(
             "app.modules.resumes.parsing.ai_client.generate_structured",
@@ -591,18 +582,15 @@ def test_parse_service_marks_failed_when_ai_extraction_fails():
     assert "provider unavailable" in mark_failed.call_args.args[1]
 
 
-def test_parse_service_marks_failed_when_download_fails():
-    storage = MagicMock()
-    storage.download.return_value = StorageResult(
-        success=False, path=None, error="storage unavailable"
-    )
-    service = ResumeParsingService(storage)
+def test_parse_service_marks_failed_when_file_is_missing():
+    service = ResumeParsingService()
 
     with (
+        patch.object(service, "_claim_job", return_value=(PDF_MIME, "resume.pdf")),
         patch.object(
             service,
-            "_claim_job",
-            return_value=(f"{TEST_USER_ID}/uuid1.pdf", PDF_MIME, "resume.pdf"),
+            "_load_content",
+            side_effect=ResumeParsingError("Stored resume file not found"),
         ),
         patch.object(service, "_mark_failed") as mark_failed,
     ):
@@ -610,22 +598,15 @@ def test_parse_service_marks_failed_when_download_fails():
 
     assert result is None
     mark_failed.assert_called_once()
-    assert "storage unavailable" in mark_failed.call_args.args[1]
+    assert "not found" in mark_failed.call_args.args[1]
 
 
 def test_parse_service_marks_failed_when_extraction_fails():
-    storage = MagicMock()
-    storage.download.return_value = StorageResult(
-        success=True, path=b"not a real document", error=None
-    )
-    service = ResumeParsingService(storage)
+    service = ResumeParsingService()
 
     with (
-        patch.object(
-            service,
-            "_claim_job",
-            return_value=(f"{TEST_USER_ID}/uuid1.pdf", PDF_MIME, "resume.pdf"),
-        ),
+        patch.object(service, "_claim_job", return_value=(PDF_MIME, "resume.pdf")),
+        patch.object(service, "_load_content", return_value=b"not a real document"),
         patch.object(service, "_mark_failed") as mark_failed,
     ):
         result = service.parse_resume("resume-uuid-1")

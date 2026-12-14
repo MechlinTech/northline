@@ -1,4 +1,4 @@
-﻿# Northline
+# Northline
 
 AI-powered job intelligence and application management platform — a Next.js frontend on a FastAPI backend. Northline parses your resume, discovers and scores real job listings, ingests job-alert email from Gmail, tracks applications end to end, drafts cover letters grounded in your resume, and schedules interviews and follow-ups in Google Calendar.
 
@@ -41,7 +41,7 @@ AI-powered job intelligence and application management platform — a Next.js fr
 | `/applications/[applicationId]` | Application detail | View/edit status, applied date, URL and notes; per-application cover letter editor; interviews and follow-ups |
 | `/settings` | Settings | Gmail and Google Calendar connection cards, Gmail sync status and counters |
 
-> `/discovery` and `/recommended-jobs` exist as redirects to `/jobs`.
+`/discovery` and `/recommended-jobs` exist as redirects to `/jobs`.
 
 ---
 
@@ -62,8 +62,8 @@ AI-powered job intelligence and application management platform — a Next.js fr
 
 **Backend**
 - Upload **PDF** (text-based, `pypdf`) or **DOCX** (`python-docx`) up to **10 MB**; legacy `.doc` and scanned-image PDFs are intentionally rejected.
-- Files live in a private Supabase Storage bucket; downloads are streamed through the API from that bucket.
-- Parsing is asynchronous: `POST /resumes/{id}/parse` enqueues a Celery task that extracts text, asks Groq for structured data (skills, experience, education, summary, contact info), and validates the result with Pydantic.
+- File bytes live in PostgreSQL (`resume_files`, `BYTEA`); metadata and bytes are written in one transaction, and downloads are streamed by the API.
+- Parsing is asynchronous: `POST /resumes/{id}/parse` enqueues a Celery task that extracts text from the stored bytes, asks Groq for structured data (skills, experience, education, summary, contact info), and validates the result with Pydantic.
 - Lifecycle `PENDING → PROCESSING → COMPLETED/FAILED` is stored in PostgreSQL with an atomic claim, stale-run recovery, and bounded retries for transient AI failures.
 - Parsed output is returned by `GET /resumes/{id}/parsed`; the same evidence powers search-query generation, matching, and cover letters.
 
@@ -174,7 +174,7 @@ AI-powered job intelligence and application management platform — a Next.js fr
 ## Architecture
 
 ```mermaid
-flowchart TD
+flowchart LR
     FE["<b>Next.js 16 (App Router)</b><br/>React 19 · TypeScript<br/>Tailwind 4 · lucide-react"]
     API["<b>FastAPI (app/api/v1)</b><br/>JWT auth · Pydantic"]
 
@@ -182,14 +182,14 @@ flowchart TD
 
     subgraph SVC["Services used by the API"]
         direction LR
-        PG[("PostgreSQL<br/>(Supabase)")]
-        ST[("Supabase Storage<br/>(resumes, private bucket)")]
+        PG[("PostgreSQL 16 + pgvector<br/>(users, resumes, resume_files,<br/>jobs, applications, ...)")]
+        RD[("Redis<br/>(Celery broker,<br/>dedup locks)")]
         GQ["Groq<br/>(parse, queries, matching,<br/>email, letters)"]
         GO["Google APIs<br/>(Gmail readonly,<br/>Calendar events)"]
     end
 
     API --> PG
-    API --> ST
+    API --> RD
     API --> GQ
     API --> GO
 
@@ -197,9 +197,10 @@ flowchart TD
     CW --> SVC
 ```
 
-- PostgreSQL is the source of truth for all state; Redis only transports tasks and short-lived results.
+- PostgreSQL is the source of truth for all state (including resume files as `BYTEA`); Redis only transports tasks and short-lived results.
 - Long-running work never blocks a request: uploads, discovery, and Gmail sync enqueue Celery tasks and the frontend polls status endpoints.
 - The API is versioned under `/api/v1`; interactive docs at `/docs`.
+- Docker Compose runs the whole backend (PostgreSQL + Redis + API + worker + beat) with persistent volumes — no external storage or database service required.
 
 ---
 
@@ -209,15 +210,15 @@ flowchart TD
 |---|---|
 | Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, lucide-react |
 | Backend | FastAPI, Uvicorn, Pydantic 2, pydantic-settings |
-| Database | PostgreSQL (Supabase), psycopg 3 + connection pool |
-| Storage | Supabase Storage (private bucket) |
+| Database | PostgreSQL 16 + pgvector, psycopg 3 + connection pool |
+| Storage | Resume files as `BYTEA` in PostgreSQL (`resume_files`) |
 | AI | Groq (resume parsing, query generation, matching, email extraction, cover letters) |
 | Background tasks | Celery 5 + Redis (worker and beat) |
 | Auth | JWT (HS256), Argon2id, PyJWT |
 | Integrations | Google OAuth 2.0 — Gmail (read-only), Google Calendar (events) |
 | Document parsing | pypdf (PDF), python-docx (DOCX) |
-| Deployment | Vercel (frontend), Render (API + workers) |
-| Quality | Ruff, pytest (journey-level fake-DB tests), ESLint, `tsc` |
+| Deployment | Docker Compose (self-contained), Vercel (frontend), Render (API + workers) |
+| Quality | Ruff, pytest (fake-DB route and service tests), ESLint, `tsc` |
 
 ---
 
@@ -270,6 +271,7 @@ Base URL: `/api/v1`. All endpoints except auth, OAuth callbacks, and health requ
 | | `PATCH /calendar/events/{id}` | Update event (local + Google) |
 | | `DELETE /calendar/events/{id}` | Delete event (local + Google) |
 | **Health** | `GET /api/v1/health` | Liveness |
+| | `GET /api/v1/health/db` | Readiness (DB + pgvector) |
 
 ---
 
@@ -280,7 +282,8 @@ Schema lives in [`backend/database/schema.sql`](backend/database/schema.sql); or
 | Table | Purpose / key constraints |
 |---|---|
 | `users` | Accounts; Argon2 password hash, unique email |
-| `resumes` | Uploaded files + storage path, parse status and parsed JSON |
+| `resumes` | Uploaded resume metadata, parse status and parsed JSON |
+| `resume_files` | Resume file bytes (`BYTEA`), one per resume, cascade delete |
 | `jobs` | Normalized listings; unique `(provider, external_id)`, raw provider payload |
 | `job_discovery_runs` | Discovery lifecycle and counters per resume/user |
 | `job_matches` | Per-user/job/resume relevance score, matching and missing skills, summary |
@@ -292,9 +295,9 @@ Schema lives in [`backend/database/schema.sql`](backend/database/schema.sql); or
 | `calendar_connections` | Encrypted calendar refresh token, scope, revocation timestamp |
 | `calendar_events` | Interview/reminder rows linked to an application, optional Google event ID |
 
-Migrations `001`–`010` cover auth, resumes/storage, parsing, discovery, match details, Gmail connection/ingestion, applications, cover letters, and calendar.
+Migrations `001`-`011` cover auth, resumes, parsing, discovery, match details, Gmail connection/ingestion, applications, cover letters, calendar, and resume file bytes.
 
-> **Note:** There is **no automatic migration runner** — apply migrations (and the matching `schema.sql`) before starting the backend.
+> **Note:** There is **no automatic migration runner** except in Docker Compose, which applies `schema.sql` on first start. For any other database, apply migrations (and the matching `schema.sql`) first.
 
 ---
 
@@ -315,7 +318,7 @@ Migrations `001`–`010` cover auth, resumes/storage, parsing, discovery, match 
 - Google refresh tokens encrypted at rest with Fernet; access tokens are never persisted or logged; OAuth `state` is a short-lived signed JWT bound to the purpose.
 - Gmail is **read-only** (`gmail.readonly`): Northline never sends, edits, or deletes mail.
 - Calendar events are written only on explicit create/update/delete requests, and only for applications the user owns.
-- Resume uploads validate MIME type, extension, size, and magic bytes; storage buckets are private and files are only served through authenticated API routes.
+- Resume uploads validate MIME type, extension, size, and magic bytes; file bytes are served only through authenticated, owner-scoped API routes.
 - AI generation is grounded in resume evidence; prompts forbid inventing experience, and cover-letter generation refuses when there is no evidence.
 - CORS is restricted to configured frontend origins.
 
@@ -339,8 +342,10 @@ northline/
 │   │   │   └── stats/         # Aggregate dashboard counters
 │   │   ├── ai/                # Groq client and structured generation
 │   │   └── workers/           # Celery app, tasks, locks, recovery
-│   ├── database/              # schema.sql + migrations 001–010
+│   ├── database/              # schema.sql + migrations 001–011
 │   ├── tests/                 # pytest suite (fake DB, route and service tests)
+│   ├── Dockerfile
+│   ├── docker-compose.yml     # PostgreSQL + Redis + API + worker + beat
 │   └── README.md
 ├── frontend/
 │   ├── src/app/               # App Router: (auth), (dashboard), routes
@@ -349,6 +354,7 @@ northline/
 │   └── README.md
 ├── docs/                      # Architecture, database, API, deployment, environment
 ├── scripts/                   # Operational utilities
+├── render.yaml                # Render blueprint (API + workers, managed DB/Redis)
 └── README.md
 ```
 
@@ -360,44 +366,34 @@ northline/
 
 - Python 3.13+
 - Node.js and npm
-- Supabase project (PostgreSQL + Storage)
-- Redis instance
+- Docker (for the self-contained Compose stack) or a PostgreSQL 16 + pgvector instance and Redis
 - Groq API key
 - Google Cloud OAuth client (for Gmail and Calendar)
 
-### Backend
+### Quick start with Docker
 
 ```bash
 cd backend
 cp .env.example .env
-# Fill in DATABASE_URL, REDIS_URL, SUPABASE_*, GROQ_API_KEY,
-# JWT_SECRET_KEY, TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID/SECRET, CORS_ORIGINS, FRONTEND_URL
+# Fill in GROQ_API_KEY, JWT_SECRET_KEY, TOKEN_ENCRYPTION_KEY,
+# GMAIL_CLIENT_ID/SECRET, CORS_ORIGINS, FRONTEND_URL
+docker compose up --build
 ```
 
-Install dependencies and apply the schema/migrations to PostgreSQL:
+This starts PostgreSQL 16 + pgvector, Redis, the API (`http://localhost:8000`), the Celery worker and Celery beat. `database/schema.sql` is applied automatically on first start; data lives in the `postgres-data` and `redis-data` volumes. `docker compose down -v` wipes them for a fresh start.
+
+### Backend (local Python)
 
 ```bash
+cd backend
 pip install uv
 uv sync
-# apply database/schema.sql or database/migrations/*.sql in order (001 → 010)
-```
-
-Start the API, worker, and beat (three processes):
-
-```bash
+# apply database/schema.sql or database/migrations/*.sql in order (001 → 011)
+# to a PostgreSQL 16+ instance with pgvector, then set DATABASE_URL / REDIS_URL in .env
 uv run uvicorn app.main:app --reload
 uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info
 uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info
 ```
-
-Or run all three with Docker (hosted Postgres, Redis and Storage — no database container):
-
-```bash
-cd backend
-docker compose up --build    # API on :8000, plus worker and beat
-```
-
-The API and worker/beat share `backend/Dockerfile`; deployment with Docker, Compose or the Render blueprint is covered in [backend/docs/deployment.md](backend/docs/deployment.md).
 
 API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
@@ -437,7 +433,7 @@ npm run lint
 npx tsc --noEmit
 ```
 
-The pytest suite covers auth, resume upload/parsing, discovery and provider normalization, matching, Gmail OAuth/ingestion, application CRUD, cover letters, calendar OAuth/events, stats, and error paths.
+The pytest suite covers auth, resume upload/parsing/storage, discovery and provider normalization, matching, Gmail OAuth/ingestion, application CRUD, cover letters, calendar OAuth/events, stats, and error paths.
 
 ---
 
@@ -445,9 +441,8 @@ The pytest suite covers auth, resume upload/parsing, discovery and provider norm
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string (Supabase) |
-| `REDIS_URL` | Celery broker and result backend |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | Storage access (classic `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` aliases accepted) |
+| `DATABASE_URL` | PostgreSQL connection string (Compose default `postgresql://northline:northline@db:5432/northline`) |
+| `REDIS_URL` | Celery broker and result backend (Compose default `redis://redis:6379/0`) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | AI parsing, matching, extraction, letters |
 | `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES` | Authentication tokens |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for encrypted Google refresh tokens |
@@ -462,6 +457,8 @@ Generate the token encryption key with:
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
+
+Resume files are stored in PostgreSQL (`resume_files`), so no object-storage configuration is required.
 
 ---
 
@@ -480,20 +477,21 @@ https://<api-host>/api/v1/calendar/callback
 
 > Run at least one Celery worker and one beat scheduler alongside the API; without them resumes, discovery, and Gmail sync remain queued.
 
-### Docker
+### Docker Compose (self-contained)
 
-The backend ships as one image (`backend/Dockerfile`) used for both the API and the Celery worker/beat. Supabase hosts the database and storage, and Redis is external, so no database container is needed.
+The backend ships as one image (`backend/Dockerfile`) used for both the API and the Celery worker/beat. Docker Compose adds PostgreSQL 16 (pgvector) and Redis with persistent volumes, so the entire backend runs with no external database or storage service.
 
 ```bash
 cd backend
 cp .env.example .env
-docker compose up --build          # API :8000 + worker + beat
+docker compose up --build          # db + redis + API :8000 + worker + beat
 ```
 
-Or, individually:
+Individual containers from the same image:
 
 ```bash
 docker build -t northline-backend .
+
 docker run --env-file .env -p 8000:8000 northline-backend                    # API
 docker run --env-file .env northline-backend \
   celery -A app.workers.celery_app:celery_app worker --pool=solo             # Worker
@@ -501,7 +499,7 @@ docker run --env-file .env northline-backend \
   celery -A app.workers.celery_app:celery_app beat                           # Beat
 ```
 
-`render.yaml` at the repository root deploys all three services on Render from that same image. Full steps, the environment matrix and the Google OAuth setup are in [backend/docs/deployment.md](backend/docs/deployment.md).
+`render.yaml` at the repository root deploys the API, worker and beat on Render from that same image (point `DATABASE_URL` / `REDIS_URL` at managed Postgres and Redis). Full steps, the environment matrix and the Google OAuth setup are in [backend/docs/deployment.md](backend/docs/deployment.md).
 
 ---
 
@@ -509,11 +507,11 @@ docker run --env-file .env northline-backend \
 
 - [Backend documentation](backend/README.md)
 - [Frontend documentation](frontend/README.md)
-- [Architecture](docs/architecture.md)
-- [Database](docs/database.md)
-- [API reference](docs/api.md)
-- [Deployment](docs/deployment.md)
-- [Environment variables](docs/environment.md)
+- [Architecture](backend/docs/architecture.md)
+- [Database](backend/docs/database.md)
+- [API reference](backend/docs/api.md)
+- [Deployment](backend/docs/deployment.md)
+- [Environment variables](backend/docs/environment.md)
 
 ## License
 

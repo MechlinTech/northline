@@ -39,7 +39,7 @@ token and injects it as a path/query parameter.
 | `GET` | `/resumes/{resume_id}/parsed` | Retrieve parse status + structured data |
 | `PATCH` | `/resumes/{resume_id}` | Update resume description |
 | `DELETE` | `/resumes/{resume_id}` | Delete resume (storage + DB) |
-| `GET` | `/resumes/{resume_id}/download` | Download resume file |
+| `GET` | `/resumes/{resume_id}/download` | Stream the stored file (PDF/DOCX) |
 
 ### Jobs
 

@@ -1,9 +1,11 @@
-# Northline backend: API + Celery worker + beat.
-# Database (Supabase Postgres), storage (Supabase Storage) and Redis are
-# hosted services — nothing here is a database container.
+# Northline backend stack: PostgreSQL (pgvector), Redis, API, Celery worker + beat.
+# Self-contained — no external services required.
 #
-#   cp .env.example .env      # fill in real values
+#   cp .env.example .env      # fill in secrets (Groq, Google OAuth, JWT, Fernet)
 #   docker compose up --build
+#
+# The first start applies database/schema.sql to an empty database volume.
+# Data persists in the `postgres-data` and `redis-data` named volumes.
 #
 # API: http://localhost:8000  ·  docs: http://localhost:8000/docs
 
@@ -13,9 +15,47 @@ x-backend: &backend
     dockerfile: Dockerfile
   image: northline-backend:local
   env_file: .env
+  environment:
+    # Point the app at the bundled services. Override in .env (e.g. hosted
+    # Redis) when you don't want the compose ones.
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
   restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
 
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-northline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-northline}
+      POSTGRES_DB: ${POSTGRES_DB:-northline}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Runs once, only on an empty data directory.
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-northline} -d ${POSTGRES_DB:-northline}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   api:
     <<: *backend
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -46,6 +86,10 @@ services:
         "--loglevel=info",
       ]
     depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
       api:
         condition: service_healthy
 
@@ -53,5 +97,13 @@ services:
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=info"]
     depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
       api:
         condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
