@@ -1,0 +1,19 @@
+# Keep the build context small and never ship secrets or local state.
+.env
+.env.*
+!.env.example
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+celerybeat-schedule*
+tests
+.git
+.gitignore
+Dockerfile
+docker-compose.yml
+README.md

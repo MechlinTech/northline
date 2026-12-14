@@ -363,7 +363,7 @@ northline/
 cd backend
 cp .env.example .env
 # Fill in DATABASE_URL, REDIS_URL, SUPABASE_*, GROQ_API_KEY,
-# JWT_SECRET_KEY, TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID/SECRET, CORS_ORIGINS
+# JWT_SECRET_KEY, TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID/SECRET, CORS_ORIGINS, FRONTEND_URL
 ```
 
 Install dependencies and apply the schema/migrations to PostgreSQL:
@@ -381,6 +381,15 @@ uv run uvicorn app.main:app --reload
 uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info
 uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info
 ```
+
+Or run all three with Docker (hosted Postgres, Redis and Storage — no database container):
+
+```bash
+cd backend
+docker compose up --build    # API on :8000, plus worker and beat
+```
+
+The API and worker/beat share `backend/Dockerfile`; deployment with Docker, Compose or the Render blueprint is covered in [backend/docs/deployment.md](backend/docs/deployment.md).
 
 API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
@@ -428,15 +437,15 @@ The pytest suite covers auth, resume upload/parsing, discovery and provider norm
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string |
+| `DATABASE_URL` | PostgreSQL connection string (Supabase) |
 | `REDIS_URL` | Celery broker and result backend |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | Storage and database access |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | Storage access (classic `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` aliases accepted) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | AI parsing, matching, extraction, letters |
 | `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES` | Authentication tokens |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for encrypted Google refresh tokens |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Shared Google OAuth client (Gmail + Calendar) |
 | `GMAIL_SYNC_DAYS`, `GMAIL_SYNC_MAX_MESSAGES`, `GMAIL_SYNC_MAX_PAGES`, `GMAIL_SYNC_MAX_ATTEMPTS` | Gmail ingestion bounds |
-| `CORS_ORIGINS` | Allowed frontend origins |
+| `CORS_ORIGINS` | Allowed frontend origins (JSON array) |
 | `FRONTEND_URL` | Where OAuth callbacks redirect |
 | `NEXT_PUBLIC_API_URL` (frontend) | Backend base URL |
 
@@ -462,6 +471,29 @@ https://<api-host>/api/v1/calendar/callback
 ```
 
 Run at least one Celery worker and one beat scheduler alongside the API; without them resumes, discovery, and Gmail sync remain queued.
+
+### Docker
+
+The backend ships as one image (`backend/Dockerfile`) used for both the API and the Celery worker/beat. Supabase hosts the database and storage, and Redis is external, so no database container is needed.
+
+```bash
+cd backend
+cp .env.example .env
+docker compose up --build          # API :8000 + worker + beat
+```
+
+Or, individually:
+
+```bash
+docker build -t northline-backend .
+docker run --env-file .env -p 8000:8000 northline-backend                    # API
+docker run --env-file .env northline-backend \
+  celery -A app.workers.celery_app:celery_app worker --pool=solo             # Worker
+docker run --env-file .env northline-backend \
+  celery -A app.workers.celery_app:celery_app beat                           # Beat
+```
+
+`render.yaml` at the repository root deploys all three services on Render from that same image. Full steps, the environment matrix and the Google OAuth setup are in [backend/docs/deployment.md](backend/docs/deployment.md).
 
 ---
 

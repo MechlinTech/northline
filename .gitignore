@@ -12,6 +12,7 @@ celerybeat-schedule
 .env
 .env.*
 !.env.example
+!**/.env.example
 
 # Next.js
 node_modules/
@@ -30,3 +31,7 @@ Thumbs.db
 
 # Celery Beat local schedule state
 celerybeat-schedule*
+
+# Docker build artefacts
+.docker/
+*.tar

@@ -1,0 +1,95 @@
+# This file defines the backend services deployed to Render from GitHub.
+# Database and object storage stay on Supabase; Redis is an external instance.
+# Secrets are set in the Render dashboard or a shared environment group —
+# never committed here.
+#
+# API, Celery worker and beat all run the same Docker image
+# (`backend/Dockerfile`); only the start command differs.
+
+envVarGroups:
+  - name: northline-backend-env
+    envVars:
+      - key: APP_NAME
+        value: Northline
+      - key: APP_VERSION
+        value: 1.0.0
+      - key: DEBUG
+        value: "False"
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_MINUTES
+        value: "60"
+      # Set the rest in the dashboard when prompted:
+      # DATABASE_URL, REDIS_URL, GROQ_API_KEY, JWT_SECRET_KEY,
+      # TOKEN_ENCRYPTION_KEY, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET,
+      # GMAIL_REDIRECT_URI, FRONTEND_URL, CORS_ORIGINS,
+      # SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REDIRECT_URI
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+
+services:
+  - type: web
+    name: northline-api
+    runtime: docker
+    plan: starter
+    region: oregon
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - fromGroup: northline-backend-env
+
+  - type: worker
+    name: northline-worker
+    runtime: docker
+    plan: starter
+    region: oregon
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: >-
+      celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info
+    autoDeploy: true
+    envVars:
+      - fromGroup: northline-backend-env
+
+  - type: worker
+    name: northline-beat
+    runtime: docker
+    plan: starter
+    region: oregon
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A app.workers.celery_app:celery_app beat --loglevel=info
+    autoDeploy: true
+    envVars:
+      - fromGroup: northline-backend-env
