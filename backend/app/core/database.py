@@ -17,10 +17,11 @@ def _build_database_url() -> str:
 
     The result is only used internally and is never logged or returned.
     """
-    database_url = os.environ.get("DATABASE_URL")
-    if database_url:
-        return database_url
-    return settings.database_url.replace("postgresql+psycopg://", "postgresql://")
+    database_url = os.environ.get("DATABASE_URL") or settings.database_url
+    for prefix in ("postgresql+psycopg://", "postgres://"):
+        if database_url.startswith(prefix):
+            return "postgresql://" + database_url[len(prefix) :]
+    return database_url
 
 
 class DatabasePool:

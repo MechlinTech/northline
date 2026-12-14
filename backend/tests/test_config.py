@@ -1,6 +1,17 @@
 from app.core.config import Settings
 
 
+def _clear_supabase_env(monkeypatch) -> None:
+    for name in (
+        "SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_SECRET_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_config_defaults():
     """Default settings values must match the configured defaults."""
     settings = Settings(_env_file=None)
@@ -73,3 +84,27 @@ def test_env_var_override_redis_url(monkeypatch):
     monkeypatch.setenv("REDIS_URL", "redis://example:6379/1")
     settings = Settings(_env_file=None)
     assert settings.redis_url == "redis://example:6379/1"
+
+
+def test_supabase_publishable_and_secret_aliases(monkeypatch):
+    """The .env.example names (PUBLISHABLE/SECRET) must populate Storage keys."""
+    _clear_supabase_env(monkeypatch)
+    monkeypatch.setenv("SUPABASE_URL", "https://demo.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "pub")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "secret")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.supabase_anon_key == "pub"
+    assert settings.supabase_service_role_key == "secret"
+
+
+def test_supabase_classic_key_names_still_work(monkeypatch):
+    _clear_supabase_env(monkeypatch)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.supabase_anon_key == "anon"
+    assert settings.supabase_service_role_key == "service"

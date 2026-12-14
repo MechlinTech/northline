@@ -1,6 +1,9 @@
 from unittest.mock import MagicMock, patch
 
-from app.core.database import DatabasePool
+import pytest
+
+from app.core.config import settings
+from app.core.database import DatabasePool, _build_database_url
 
 
 def test_database_pool_startup_initializes_pool():
@@ -59,3 +62,25 @@ def test_database_pool_health_check_without_pool():
     db_pool = DatabasePool()
     result = db_pool.health_check()
     assert result["status"] == "unhealthy"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("postgresql+psycopg://u:p@h:6543/db", "postgresql://u:p@h:6543/db"),
+        ("postgres://u:p@h:5432/db", "postgresql://u:p@h:5432/db"),
+        ("postgresql://u:p@h:5432/db", "postgresql://u:p@h:5432/db"),
+    ],
+)
+def test_database_url_from_env_is_normalized(monkeypatch, raw, expected):
+    """Deployment templates use SQLAlchemy-style URLs; psycopg needs plain."""
+    monkeypatch.setenv("DATABASE_URL", raw)
+
+    assert _build_database_url() == expected
+
+
+def test_database_url_falls_back_to_settings(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(settings, "database_url", "postgresql+psycopg://u:p@h/db")
+
+    assert _build_database_url() == "postgresql://u:p@h/db"

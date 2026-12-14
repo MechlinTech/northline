@@ -1,132 +1,138 @@
 # Deployment
 
-This section documents how to deploy NorthLine to production. The stack is a
-FastAPI web service + Celery workers (with beat scheduler) + PostgreSQL +
-Redis. The reference deployment uses Render; the same commands work on any
-platform that runs a Docker/Python process.
-
-## Services Overview
-
-Three processes run the backend; all share the same codebase and env vars:
+Northline's backend is two processes built from **one Docker image**:
+the FastAPI API and the Celery worker/beat. The database (PostgreSQL + pgvector)
+and object storage are hosted on **Supabase**, and Redis is an external managed
+instance — **nothing database-related is containerized**.
 
 | Process | Command | Purpose |
 |---------|---------|---------|
-| Web API | `uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT` | FastAPI server |
-| Worker | `uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info` | Background tasks |
-| Beat | `uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info` | Recovery sweeps |
+| API | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` | FastAPI server |
+| Worker | `celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info` | Resume parsing, discovery, Gmail sync |
+| Beat | `celery -A app.workers.celery_app:celery_app beat --loglevel=info` | Recovery sweeps |
 
-## Render Deployment
+## Files
 
-### 1. Create the services
+| File | Purpose |
+|------|---------|
+| `backend/Dockerfile` | Production image (Python 3.13, non-root, healthcheck, `uv.lock` install) |
+| `backend/.dockerignore` | Keeps secrets, virtualenvs and tests out of the build context |
+| `backend/docker-compose.yml` | API + worker + beat for local/self-hosted runs |
+| `backend/.env.example` | Complete environment template |
+| `render.yaml` | Render blueprint: one image, three services |
 
-In the Render dashboard, create **three** services from this repository, all
-using the backend directory as the root:
+## Environment variables to configure
 
-- **Web Service** (`northline-backend`)
-- **Background Worker** (`northline-worker`)
-- **Background Worker (beat only)** — or use a single `render.yaml` to define
-  all three via blueprint.
+Copy `backend/.env.example` → `.env`. The same values are given to the API,
+worker and beat.
 
-`render.yaml` is auto-detected if present. Minimal blueprint:
+| Variable | Required | Notes |
+|----------|----------|-------|
+| `DATABASE_URL` | yes | Supabase Postgres connection string. Accepts `postgresql://`, `postgres://` or `postgresql+psycopg://` (normalized automatically). Prefer the pooler host on port `6543` for serverless/managed deploys. |
+| `REDIS_URL` | yes | Celery broker + result backend. Use `rediss://` with TLS for managed Redis. |
+| `GROQ_API_KEY` | yes | AI parsing, discovery queries, matching, email extraction, cover letters. |
+| `GROQ_MODEL` | no | Default `openai/gpt-oss-120b`. |
+| `JWT_SECRET_KEY` | yes | `openssl rand -hex 32` |
+| `TOKEN_ENCRYPTION_KEY` | yes | Fernet key; generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` | yes | Google OAuth "Web application" client, shared by Gmail and Calendar. |
+| `GMAIL_REDIRECT_URI` | yes | `https://<api-host>/api/v1/gmail/callback`. The calendar callback `https://<api-host>/api/v1/calendar/callback` is derived from it. |
+| `FRONTEND_URL` | yes | Where OAuth callbacks redirect, e.g. `https://app.example.com` |
+| `CORS_ORIGINS` | yes | JSON array, e.g. `["https://app.example.com"]` |
+| `SUPABASE_URL` | yes | Supabase project URL. |
+| `SUPABASE_PUBLISHABLE_KEY` | yes | Supabase anon/publishable key. (`SUPABASE_ANON_KEY` is accepted too.) |
+| `SUPABASE_SECRET_KEY` | yes | Supabase service-role/secret key — server only. (`SUPABASE_SERVICE_ROLE_KEY` is accepted too.) |
+| `APP_NAME`, `APP_VERSION`, `DEBUG` | no | Display/version info. |
 
-```yaml
-services:
-  - type: web
-    name: northline-backend
-    env: python
-    rootDir: backend
-    buildCommand: pip install uv && uv sync --frozen --no-dev
-    startCommand: uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
-  - type: worker
-    name: northline-worker
-    env: python
-    rootDir: backend
-    buildCommand: pip install uv && uv sync --frozen --no-dev
-    startCommand: uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info
-  - type: worker
-    name: northline-beat
-    env: python
-    rootDir: backend
-    buildCommand: pip install uv && uv sync --frozen --no-dev
-    startCommand: uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info
-```
+Both Supabase key spellings are accepted (see `app/core/config.py`), so the
+dashboard's "publishable" / "secret" names and the classic "anon" /
+"service_role" names both work.
 
-### 2. Build
-
-The build command installs `uv` and syncs dependencies from `uv.lock`:
+## Option A — Docker Compose (full control)
 
 ```bash
-pip install uv && uv sync --frozen --no-dev
+cd backend
+cp .env.example .env        # fill in the required values
+docker compose up --build
 ```
 
-This must be run from the `backend/` directory. `uv.lock` is committed and
-sufficient for reproducible installs.
+This starts `api` (http://localhost:8000), `worker` and `beat`. The API has a
+healthcheck on `/health`; the worker and beat wait for it before starting.
 
-### 3. Start commands (exact)
-
-- **Web**: `uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-- **Worker**: `uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info`
-- **Beat**: `uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info`
-
-Alternatively, a single combined Web Service can run web + worker + beat with
-`wait -n` to propagate first-exit termination:
+Individual containers from the same image:
 
 ```bash
-uv run celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info & \
-uv run celery -A app.workers.celery_app:celery_app beat --loglevel=info & \
-exec uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+docker build -t northline-backend .
+
+# API
+docker run --env-file .env -p 8000:8000 northline-backend
+
+# Worker
+docker run --env-file .env northline-backend \
+  celery -A app.workers.celery_app:celery_app worker --pool=solo --loglevel=info
+
+# Beat
+docker run --env-file .env northline-backend \
+  celery -A app.workers.celery_app:celery_app beat --loglevel=info
 ```
 
-## Required Environment Variables
+## Option B — Render blueprint (`render.yaml`)
 
-Set these on every service (see [environment.md](environment.md) for the full
-list):
+Commit `render.yaml`, then in Render choose **New → Blueprint** and connect the
+repository. It creates:
 
-| Variable | Purpose |
-|----------|---------|
-| `DATABASE_URL` | PostgreSQL connection (Supabase/Neon) |
-| `REDIS_URL` | Redis broker + results |
-| `GROQ_API_KEY` | Groq LLM access |
-| `JWT_SECRET_KEY` | JWT signing key (generate with `openssl rand -hex 32`) |
-| `TOKEN_ENCRYPTION_KEY` | Fernet key for Gmail refresh tokens |
-| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` | Google OAuth client |
-| `GMAIL_REDIRECT_URI` | `https://<your-render-service>.onrender.com/api/v1/gmail/callback` |
-| `CORS_ORIGINS` | `["https://<your-frontend-domain.com>"]` |
-| `APP_NAME`, `APP_VERSION` | `NorthLine`, `1.0.0` |
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Storage |
+- `northline-api` — Docker web service, health check `/health`
+- `northline-worker` — Docker worker running the Celery worker command
+- `northline-beat` — Docker worker running Celery beat
 
-## Database Setup (one-time)
+All three use `backend/Dockerfile` and the `northline-backend-env` shared
+environment group. Fill the `sync: false` values once in that group.
 
-Apply the schema to your PostgreSQL instance **before** deploying:
+## Option C — Any Docker host / Kubernetes / Fly
+
+Use the same image and the three commands above. Requirements:
+
+- A reachable Postgres (Supabase) and Redis.
+- `$PORT` respected by the API command (the Dockerfile default uses `PORT`).
+- Only **one** beat instance runs at a time.
+
+## Database setup (one-time, before first deploy)
+
+Migrations are **not** run automatically. Apply the schema to Supabase first:
 
 ```bash
 psql "$DATABASE_URL" -f database/schema.sql
-# or migrate incrementally:
+# or incrementally:
 for f in database/migrations/*.sql; do psql "$DATABASE_URL" -f "$f"; done
 ```
 
-The application also enables `pgvector` at startup
-(`CREATE EXTENSION IF NOT EXISTS vector`), but the extension must be available
-on the PostgreSQL instance (Supabase/Neon ships with it).
+The API also runs `CREATE EXTENSION IF NOT EXISTS vector` at startup; Supabase
+ships pgvector.
 
-## Frontend (optional)
+## Google OAuth
 
-Deploy the frontend separately (e.g. Vercel from the `frontend/` directory).
-Set the backend API URL in the frontend's `.env`/config to your Render web
-service URL. Set `CORS_ORIGINS` on the backend to the frontend's origin.
+Register both callback URLs in the Google Cloud Console for the OAuth client:
 
-## Health Check
+```text
+https://<api-host>/api/v1/gmail/callback
+https://<api-host>/api/v1/calendar/callback
+```
 
-The web service exposes `GET /health` (liveness) and `GET /health/db`
-(readiness: runs `SELECT 1` + checks pgvector). Point Render's health check
-path to `/health`.
+Both must match exactly (scheme, host, path, no trailing slash).
+
+## Health checks
+
+- `GET /health` — liveness (no dependencies).
+- `GET /health/db` — readiness (runs `SELECT 1` and checks pgvector).
+
+Point the platform's health check at `/health`; the container's built-in
+`HEALTHCHECK` also probes it.
 
 ## Notes
 
-- Worker and beat processes initialize their own DB pool via Celery signals
-  (`worker_init`/`worker_shutdown`); no special flags needed.
-- `uv.lock` is committed; `uv sync --frozen --no-dev` is deterministic.
-- Do not commit `.env` files; supply all secrets via environment variables.
-- `GMAIL_REDIRECT_URI` must match the URI registered in Google Cloud Console
-  for the OAuth client.
+- The image runs as a non-root user (`uid 10001`).
+- Dependencies install from `uv.lock` (`uv sync --frozen --no-dev`), so builds
+  are reproducible.
+- Secrets are read from the environment only; `.env` is git-ignored and
+  excluded from the Docker build context.
+- Rotating `TOKEN_ENCRYPTION_KEY` invalidates stored Google refresh tokens —
+  users must reconnect Gmail and Calendar.
