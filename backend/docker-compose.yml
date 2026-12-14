@@ -27,6 +27,11 @@ x-backend: &backend
     redis:
       condition: service_healthy
 
+x-process: &process
+  <<: *backend
+  healthcheck:
+    disable: true
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -76,7 +81,7 @@ services:
       retries: 3
 
   worker:
-    <<: *backend
+    <<: *process
     command:
       [
         "celery",
@@ -95,7 +100,7 @@ services:
         condition: service_healthy
 
   beat:
-    <<: *backend
+    <<: *process
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=info"]
     depends_on:
       db:
