@@ -1,5 +1,5 @@
-# Northline backend stack: PostgreSQL (pgvector), Redis, API, Celery worker + beat.
-# Self-contained — no external services required.
+# Northline stack: PostgreSQL (pgvector), Redis, API, Celery worker + beat,
+# and the Next.js frontend. Self-contained — no external services required.
 #
 #   cp .env.example .env      # fill in secrets (Groq, Google OAuth, JWT, Fernet)
 #   docker compose up --build
@@ -7,7 +7,8 @@
 # The first start applies database/schema.sql to an empty database volume.
 # Data persists in the `postgres-data` and `redis-data` named volumes.
 #
-# API: http://localhost:8000  ·  docs: http://localhost:8000/docs
+# Frontend: http://localhost:3000
+# API:      http://localhost:8000  ·  docs: http://localhost:8000/docs
 
 x-backend: &backend
   build:
@@ -101,6 +102,32 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      api:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    image: northline-frontend:local
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
       api:
         condition: service_healthy
 
