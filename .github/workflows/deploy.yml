@@ -1,0 +1,214 @@
+name: Build, Push, and Deploy Northline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-northline-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve public URLs
+        env:
+          VAR_NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+          VAR_FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+          GMAIL_REDIRECT_URI: ${{ secrets.GMAIL_REDIRECT_URI }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $apiUrl = $env:VAR_NEXT_PUBLIC_API_URL
+          if ([string]::IsNullOrWhiteSpace($apiUrl)) {
+            $uri = $null
+            if (-not [string]::IsNullOrWhiteSpace($env:GMAIL_REDIRECT_URI) -and [System.Uri]::TryCreate($env:GMAIL_REDIRECT_URI, [System.UriKind]::Absolute, [ref]$uri)) {
+              $apiUrl = $uri.GetLeftPart([System.UriPartial]::Authority)
+            } else {
+              $apiUrl = "http://localhost:29849"
+            }
+          }
+
+          $frontendUrl = $env:VAR_FRONTEND_URL
+          if ([string]::IsNullOrWhiteSpace($frontendUrl)) {
+            $uri = $null
+            if ([System.Uri]::TryCreate($apiUrl, [System.UriKind]::Absolute, [ref]$uri) -and $uri.Host -notin @("localhost", "127.0.0.1")) {
+              $frontendUrl = "$($uri.Scheme)://$($uri.Host):23057"
+            } else {
+              $frontendUrl = "http://localhost:23057"
+            }
+          }
+
+          $origins = [System.Collections.Generic.List[string]]::new()
+          $origins.Add($frontendUrl.TrimEnd("/"))
+          if (-not $origins.Contains("http://localhost:23057")) {
+            $origins.Add("http://localhost:23057")
+          }
+          $corsOrigins = ConvertTo-Json -InputObject @($origins) -Compress
+
+          "NEXT_PUBLIC_API_URL=$($apiUrl.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FRONTEND_URL=$($frontendUrl.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CORS_ORIGINS=$corsOrigins" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:DOCKERHUB_USERNAME) -or [string]::IsNullOrWhiteSpace($env:DOCKERHUB_TOKEN)) {
+            throw "DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets must be set."
+          }
+          $env:DOCKERHUB_TOKEN | docker login -u $env:DOCKERHUB_USERNAME --password-stdin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and push backend image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = "$($env:DOCKERHUB_USERNAME)/northline-backend"
+          docker build -t "${repo}:latest" -t "${repo}:$($env:GITHUB_SHA)" -f backend/Dockerfile backend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          docker push "${repo}:latest"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          docker push "${repo}:$($env:GITHUB_SHA)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and push frontend image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = "$($env:DOCKERHUB_USERNAME)/northline-frontend"
+          docker build `
+            --build-arg "NEXT_PUBLIC_API_URL=$env:NEXT_PUBLIC_API_URL" `
+            -t "${repo}:latest" `
+            -t "${repo}:$($env:GITHUB_SHA)" `
+            -f frontend/Dockerfile `
+            frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          docker push "${repo}:latest"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          docker push "${repo}:$($env:GITHUB_SHA)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Write deployment .env file
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REDIRECT_URI: ${{ secrets.GMAIL_REDIRECT_URI }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ secrets.GROQ_MODEL }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $groqModel = if ([string]::IsNullOrWhiteSpace($env:GROQ_MODEL)) { "openai/gpt-oss-120b" } else { $env:GROQ_MODEL }
+
+          $lines = @(
+            "DOCKERHUB_USERNAME=$($env:DOCKERHUB_USERNAME)"
+            "APP_NAME=Northline"
+            "APP_VERSION=1.0.0"
+            "DEBUG=False"
+            "HOST=0.0.0.0"
+            "PORT=8000"
+            "POSTGRES_USER=northline"
+            "POSTGRES_PASSWORD=northline"
+            "POSTGRES_DB=northline"
+            "DATABASE_URL=postgresql://northline:northline@db:5432/northline"
+            "REDIS_URL=redis://redis:6379/0"
+            "GROQ_API_KEY=$($env:GROQ_API_KEY)"
+            "GROQ_MODEL=$groqModel"
+            "GROQ_TIMEOUT_SECONDS=30"
+            "GROQ_MAX_RETRIES=2"
+            "GROQ_RETRY_BACKOFF_SECONDS=1"
+            "JWT_SECRET_KEY=$($env:JWT_SECRET_KEY)"
+            "JWT_ALGORITHM=HS256"
+            "JWT_EXPIRE_MINUTES=60"
+            "TOKEN_ENCRYPTION_KEY=$($env:TOKEN_ENCRYPTION_KEY)"
+            "GMAIL_CLIENT_ID=$($env:GMAIL_CLIENT_ID)"
+            "GMAIL_CLIENT_SECRET=$($env:GMAIL_CLIENT_SECRET)"
+            "GMAIL_REDIRECT_URI=$($env:GMAIL_REDIRECT_URI)"
+            "FRONTEND_URL=$($env:FRONTEND_URL)"
+            "CORS_ORIGINS=$($env:CORS_ORIGINS)"
+            "GMAIL_SYNC_DAYS=30"
+            "GMAIL_SYNC_MAX_MESSAGES=100"
+            "GMAIL_SYNC_MAX_PAGES=5"
+            "GMAIL_SYNC_MAX_ATTEMPTS=3"
+          )
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText("$PWD\.env", ($lines -join "`n") + "`n", $utf8NoBom)
+
+      - name: Deploy with Docker Compose
+        run: |
+          $ErrorActionPreference = "Stop"
+          docker compose -f docker-compose.prod.yml --env-file .env pull
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          docker compose -f docker-compose.prod.yml --env-file .env up -d --remove-orphans
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify running services
+        run: |
+          $ErrorActionPreference = "Stop"
+          docker compose -f docker-compose.prod.yml --env-file .env ps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $apiHealthy = $false
+          for ($i = 0; $i -lt 24; $i++) {
+            try {
+              $resp = Invoke-WebRequest -Uri "http://127.0.0.1:29849/api/v1/health" -UseBasicParsing -TimeoutSec 5
+              if ($resp.StatusCode -eq 200) {
+                $apiHealthy = $true
+                break
+              }
+            } catch {
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $apiHealthy) {
+            docker compose -f docker-compose.prod.yml --env-file .env logs --tail 50 api
+            throw "Backend API health check failed on port 29849."
+          }
+
+          $frontendHealthy = $false
+          for ($i = 0; $i -lt 18; $i++) {
+            try {
+              $resp = Invoke-WebRequest -Uri "http://127.0.0.1:23057/login" -UseBasicParsing -TimeoutSec 5
+              if ($resp.StatusCode -eq 200) {
+                $frontendHealthy = $true
+                break
+              }
+            } catch {
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $frontendHealthy) {
+            docker compose -f docker-compose.prod.yml --env-file .env logs --tail 50 frontend
+            throw "Frontend health check failed on port 23057."
+          }
+
+          Write-Host "Deployment healthy: Frontend on :23057, Backend on :29849"
+
+      - name: Prune dangling Docker images
+        if: always()
+        run: |
+          docker image prune -f
+
+      - name: Log out of Docker Hub
+        if: always()
+        run: |
+          docker logout
