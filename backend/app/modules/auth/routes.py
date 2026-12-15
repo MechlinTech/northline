@@ -13,16 +13,21 @@ from app.modules.auth.service import auth_service
 router = APIRouter(tags=["Auth"])
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(payload: UserRegisterRequest):
-    """Create a new user with a hashed password."""
+    """Create a new user with a hashed password and issue a JWT access token."""
     try:
-        return auth_service.register_user(payload)
+        user = auth_service.register_user(payload)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),
         ) from e
+
+    return TokenResponse(
+        access_token=auth_service.create_access_token(user.id),
+        token_type="bearer",
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

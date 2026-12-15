@@ -15,16 +15,20 @@ def make_test_client():
 def test_register_success():
     client = make_test_client()
     payload = {"name": "Test User", "email": "test@example.com", "password": "password123"}
-    mock_response = UserResponse(
+    mock_user = UserResponse(
         id="123",
         name="Test User",
         email="test@example.com",
         created_at="2026-01-01T00:00:00Z",
     )
-    with patch.object(auth_service, "register_user", return_value=mock_response):
+    with (
+        patch.object(auth_service, "register_user", return_value=mock_user),
+        patch.object(auth_service, "create_access_token", return_value="fake.jwt.token") as mock_token,
+    ):
         response = client.post("/api/v1/auth/register", json=payload)
         assert response.status_code == 201
-        assert response.json() == mock_response.model_dump()
+        assert response.json() == {"access_token": "fake.jwt.token", "token_type": "bearer"}
+        mock_token.assert_called_once_with("123")
 
 
 def test_register_duplicate_email():
