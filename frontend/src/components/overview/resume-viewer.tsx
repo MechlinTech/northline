@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Download, ExternalLink, FileText, X } from "lucide-react";
 
 export function ResumeViewer({
@@ -20,7 +21,10 @@ export function ResumeViewer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  // Portal to body so transformed/animating page wrappers can't trap the fixed overlay.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex bg-slate-950/50 p-3 backdrop-blur-xs md:p-6"
       role="dialog"
@@ -73,6 +77,7 @@ export function ResumeViewer({
         </div>
         <iframe src={url} title={name} className="min-h-0 flex-1 bg-slate-100" />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

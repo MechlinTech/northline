@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { ApiError } from "../../lib/api/client";
 import { useAuth } from "../../lib/auth/context";
 import { AuthToggle, type AuthMode } from "./auth-toggle";
@@ -15,7 +15,6 @@ export function AuthCard({ initialMode }: { initialMode: AuthMode }) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [signupNotice, setSignupNotice] = useState<string | null>(null);
   const redirectRef = useRef<number | undefined>(undefined);
 
   // Already signed in (e.g. restored token) — skip the form. Suppressed while
@@ -27,13 +26,6 @@ export function AuthCard({ initialMode }: { initialMode: AuthMode }) {
   useEffect(() => {
     if (!isAuthenticated) queueMicrotask(() => setSuccess(null));
   }, [isAuthenticated]);
-
-  // Auto-dismiss the signup snackbar.
-  useEffect(() => {
-    if (!signupNotice) return;
-    const id = window.setTimeout(() => setSignupNotice(null), 4000);
-    return () => window.clearTimeout(id);
-  }, [signupNotice]);
 
   useEffect(
     () => () => {
@@ -69,9 +61,8 @@ export function AuthCard({ initialMode }: { initialMode: AuthMode }) {
       try {
         await register(name, email, password);
         setSubmitting(false);
-        setSignupNotice("Account created successfully! Proceed to login.");
-        setMode("login");
-        redirectRef.current = window.setTimeout(() => router.replace("/login"), 1200);
+        setSuccess("Account created — redirecting to your workspace…");
+        redirectRef.current = window.setTimeout(() => router.replace("/overview"), 900);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
         setSubmitting(false);
@@ -94,15 +85,6 @@ export function AuthCard({ initialMode }: { initialMode: AuthMode }) {
 
   return (
     <>
-      {signupNotice && (
-        <div
-          role="status"
-          className="mb-4 flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-800 sm:w-[430px]"
-        >
-          <CheckCircle2 size={15} className="shrink-0 text-teal-600" aria-hidden="true" />
-          <span>{signupNotice}</span>
-        </div>
-      )}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
       <div className="p-7 sm:p-8">
         <div>

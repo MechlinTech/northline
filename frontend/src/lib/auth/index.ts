@@ -20,8 +20,12 @@ export function isAuthError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
 
-export async function register(payload: RegisterPayload): Promise<User> {
-  return apiRequest<User>("/api/v1/auth/register", { method: "POST", body: payload });
+export async function register(payload: RegisterPayload): Promise<void> {
+  const { access_token } = await apiRequest<{ access_token: string }>(
+    "/api/v1/auth/register",
+    { method: "POST", body: payload },
+  );
+  saveAccessToken(access_token);
 }
 
 export async function login(payload: LoginPayload): Promise<void> {

@@ -59,8 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(async (name: string, email: string, password: string) => {
-    // Backend register returns the user but no token — do not auto-login.
     await registerApi({ name, email, password });
+    setUser(await getCurrentUser());
   }, []);
 
   const logout = useCallback(async () => {
