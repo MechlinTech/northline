@@ -133,6 +133,8 @@ jobs:
             "JWT_ALGORITHM=HS256"
             "JWT_EXPIRE_MINUTES=60"
             "TOKEN_ENCRYPTION_KEY=$($env:TOKEN_ENCRYPTION_KEY)"
+            "CORS_ORIGINS=$($env:CORS_ORIGINS)"
+            "FRONTEND_URL=$($env:FRONTEND_URL)"
             "NEXT_PUBLIC_API_URL=$($env:NEXT_PUBLIC_API_URL)"
             "GMAIL_CLIENT_ID=$($env:GMAIL_CLIENT_ID)"
             "GMAIL_CLIENT_SECRET=$($env:GMAIL_CLIENT_SECRET)"
