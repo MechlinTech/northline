@@ -108,6 +108,12 @@ export default function SettingsClient() {
     }
   }, []);
 
+  useEffect(() => {
+    const reset = () => setConnecting(false);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
   const loadSync = useCallback(async () => {
     try {
       const data = await apiRequest<GmailSyncStatusResponse>("/api/v1/gmail/sync/status", {
