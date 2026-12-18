@@ -30,10 +30,13 @@ logger = logging.getLogger(__name__)
 
 PROVIDER_NAME = "gmail"
 
-# Body characters sent to the model. Enough for a job alert; bounded so a
-# marketing-sized newsletter cannot blow up the prompt.
-_MAX_BODY_CHARS = 12_000
+# Prompt budget: Groq rejects oversized requests with HTTP 413, and Gmail
+# tracking/redirect links can be kilobytes long each.
+_MAX_BODY_CHARS = 8_000
 _MAX_JOBS_PER_EMAIL = 20
+_MAX_LINKS = 25
+_MAX_LINK_CHARS = 500
+_MAX_LINKS_CHARS = 3_000
 
 
 class EmailCategory(StrEnum):
@@ -97,6 +100,24 @@ def _clean(value: Any, limit: int) -> str | None:
     return text[:limit] or None
 
 
+def _prompt_links(links: tuple[str, ...]) -> list[str]:
+    """Return the links offered to the model within the prompt budget."""
+
+    selected: list[str] = []
+    used = 2  # JSON array brackets
+    for link in links:
+        if len(selected) >= _MAX_LINKS:
+            break
+        if len(link) > _MAX_LINK_CHARS:
+            continue
+        cost = len(json.dumps(link, ensure_ascii=False)) + (2 if selected else 0)
+        if used + cost > _MAX_LINKS_CHARS:
+            continue
+        selected.append(link)
+        used += cost
+    return selected
+
+
 def looks_job_related(subject: str, body: str) -> bool:
     """Cheap pre-filter before spending an AI call.
 
@@ -131,7 +152,7 @@ def analyze_email(email: GmailMessage, ai: Any = ai_client) -> EmailAnalysis:
         f"From: {email.sender}\n\n"
         f"Body:\n{email.body[:_MAX_BODY_CHARS]}\n\n"
         f"Candidate links (copy application_url verbatim from here):\n"
-        f"{json.dumps(list(email.links), ensure_ascii=False, indent=2)}"
+        f"{json.dumps(_prompt_links(email.links), ensure_ascii=False, separators=(',', ':'))}"
     )
 
     analysis = ai.generate_structured(
@@ -167,9 +188,10 @@ def to_normalized_jobs(email: GmailMessage, analysis: EmailAnalysis) -> list[Nor
 
     jobs: list[NormalizedJob] = []
     seen: set[tuple[str, str]] = set()
+    links = tuple(_prompt_links(email.links))
     for index, item in enumerate(analysis.jobs[:_MAX_JOBS_PER_EMAIL]):
         title = _clean(item.title, 500)
-        application_url = _validated_url(item.application_url, email.links)
+        application_url = _validated_url(item.application_url, links)
         if not title or not application_url:
             # Missing title or an unverifiable URL: never fabricate one.
             continue

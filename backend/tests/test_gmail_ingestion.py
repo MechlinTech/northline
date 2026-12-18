@@ -138,6 +138,16 @@ class _FakeAI:
         return self.analysis
 
 
+class _CapturingAI:
+    def __init__(self, analysis: EmailAnalysis) -> None:
+        self.analysis = analysis
+        self.prompts: list[str] = []
+
+    def generate_structured(self, prompt, *args, **kwargs):
+        self.prompts.append(prompt)
+        return self.analysis
+
+
 class _FakeRepository:
     def __init__(self) -> None:
         self.calls: list[list] = []
@@ -313,6 +323,53 @@ def test_analyze_email_drops_jobs_from_non_alert_categories():
     assert analysis.category is EmailCategory.NEWSLETTER
     assert analysis.jobs == []
     assert ai.calls == 1
+
+
+def test_analyze_email_bounds_body_and_links_for_prompt_size():
+    huge_link = "https://tracker.example/click?data=" + "a" * 50_000
+    email = _email(body="job " + "x" * 40_000, links=(huge_link, JOB_URL))
+    ai = _CapturingAI(EmailAnalysis(category=EmailCategory.OTHER))
+
+    analyze_email(email, ai)
+
+    prompt = ai.prompts[0]
+    assert JOB_URL in prompt
+    assert huge_link not in prompt
+    assert "x" * 10_000 not in prompt
+    assert len(prompt) < 10_000
+
+
+def test_analyze_email_caps_total_link_payload():
+    links = tuple(f"https://jobs.example.com/role-{i}?token=" + "t" * 400 for i in range(25))
+    email = _email(links=links)
+    ai = _CapturingAI(EmailAnalysis(category=EmailCategory.OTHER))
+
+    analyze_email(email, ai)
+
+    prompt = ai.prompts[0]
+    included = [link for link in links if link in prompt]
+    assert 0 < len(included) < len(links)
+    assert sum(len(link) for link in included) <= 3_000
+
+
+def test_dropped_overlong_link_cannot_be_returned_as_application_url():
+    huge_link = "https://tracker.example/" + "a" * 1_000
+    email = _email(links=(huge_link, JOB_URL))
+    ai = _CapturingAI(
+        EmailAnalysis(
+            category=EmailCategory.JOB_ALERT,
+            jobs=[
+                ExtractedJob(title="Hidden Job", application_url=huge_link),
+                ExtractedJob(title="Visible Job", application_url=JOB_URL),
+            ],
+        )
+    )
+
+    analysis = analyze_email(email, ai)
+
+    jobs = to_normalized_jobs(email, analysis)
+    assert huge_link not in ai.prompts[0]
+    assert [job.title for job in jobs] == ["Visible Job"]
 
 
 def test_to_normalized_jobs_keeps_only_verbatim_urls_and_titled_jobs():

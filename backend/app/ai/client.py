@@ -283,6 +283,10 @@ class AIClient:
         if isinstance(exc, RateLimitError):
             return AIRequestError("Groq rate limit exceeded")
         if isinstance(exc, APIStatusError):
+            if exc.status_code == 413:
+                return AIRequestError(
+                    "Groq rejected the request as too large (HTTP 413); reduce the prompt size"
+                )
             return AIRequestError(f"Groq API returned status {exc.status_code}")
         return AIRequestError(f"Groq request failed: {exc}")
 

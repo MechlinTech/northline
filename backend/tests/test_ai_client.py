@@ -6,6 +6,7 @@ import httpx
 import pytest
 from groq import (
     APIConnectionError,
+    APIStatusError,
     APITimeoutError,
     AuthenticationError,
     RateLimitError,
@@ -178,6 +179,16 @@ def test_authentication_failure_is_not_retried():
     client, fake = _client([auth_error], max_retries=3)
 
     with pytest.raises(AIConfigurationError, match="authentication failed"):
+        client.generate("Say hello")
+
+    assert len(fake.completions.calls) == 1
+
+
+def test_payload_too_large_is_not_retried_and_mentions_size():
+    error = APIStatusError("too large", response=_http_response(413), body=None)
+    client, fake = _client([error], max_retries=3)
+
+    with pytest.raises(AIRequestError, match="HTTP 413"):
         client.generate("Say hello")
 
     assert len(fake.completions.calls) == 1
