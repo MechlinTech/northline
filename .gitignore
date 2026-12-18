@@ -9,6 +9,8 @@ htmlcov/
 celerybeat-schedule
 
 # Environment variables
+.env
+.env.*
 !.env.example
 !**/.env.example
 
@@ -19,6 +21,7 @@ out/
 .vercel/
 
 # IDE
+.vscode/
 .idea/
 opencode.json
 
@@ -32,4 +35,3 @@ celerybeat-schedule*
 # Docker build artefacts
 .docker/
 *.tar
-config.bat
