@@ -40,6 +40,12 @@ export function CalendarConnectionCard() {
     queueMicrotask(() => load());
   }, [load]);
 
+  useEffect(() => {
+    const reset = () => setConnecting(false);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
   // Google redirects back through the callback with ?calendar=…
   useEffect(() => {
     const result = searchParams.get("calendar");
