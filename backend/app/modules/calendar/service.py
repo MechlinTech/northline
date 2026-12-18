@@ -97,36 +97,8 @@ class CalendarOAuthService:
             scope=CALENDAR_SCOPE,
             redirect_uri=redirect_uri,
             purpose=STATE_PURPOSE,
-            extra_params=self._grant_params(user_id),
+            extra_params={"include_granted_scopes": "true"},
         )
-
-    def _grant_params(self, user_id: str) -> dict[str, str]:
-        """Reuse an existing Google grant that already covers the calendar scope.
-
-        Connecting Gmail stored a refresh token for this user. Google requires
-        the calendar scope to be granted together with the already-approved
-        scopes, and the browser may already be signed in to Google (so it is
-        never prompted for the full consent again). Pass the existing refresh
-        token as ``refresh_token`` so the consent only adds the calendar scope,
-        and keep ``include_granted_scopes`` so nothing is dropped.
-        """
-
-        with get_db_connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                "SELECT encrypted_refresh_token, revoked_at FROM gmail_connections WHERE user_id = %s",
-                (user_id,),
-            )
-            row = cur.fetchone()
-
-        if row is None or row[1] is not None:
-            return {"include_granted_scopes": "true"}
-        try:
-            return {
-                "include_granted_scopes": "true",
-                "refresh_token": decrypt_token(row[0]),
-            }
-        except TokenEncryptionError:
-            return {"include_granted_scopes": "true"}
 
     def complete_connection(self, state: str | None, code: str | None) -> dict:
         user_id = self._oauth.decode_state(state, STATE_PURPOSE)

@@ -117,11 +117,7 @@ def calendar_settings(monkeypatch):
 
 
 def test_authorization_url_requests_calendar_events_scope():
-    with patch(
-        "app.modules.calendar.service.get_db_connection",
-        return_value=_FakeConn(_FakeCursor([None])),
-    ):
-        url = CalendarOAuthService().build_authorization_url(USER_ID)
+    url = CalendarOAuthService().build_authorization_url(USER_ID)
 
     assert "calendar.events" in url
     assert "access_type=offline" in url
@@ -138,19 +134,56 @@ def test_calendar_redirect_uri_includes_api_prefix_once(monkeypatch):
     assert calendar_redirect_uri() == "https://northline-prcx.onrender.com/api/v1/calendar/callback"
 
 
-def test_connect_reuses_existing_gmail_grant():
-    cursor = _FakeCursor([("cipher", None)])
+def test_authorization_url_never_includes_refresh_token():
+    from urllib.parse import parse_qs, urlsplit
+
+    url = CalendarOAuthService().build_authorization_url(USER_ID)
+    query = parse_qs(urlsplit(url).query)
+
+    assert "refresh_token" not in query
+    assert query["access_type"] == ["offline"]
+    assert query["prompt"] == ["consent"]
+    assert query["include_granted_scopes"] == ["true"]
+
+
+def test_complete_connection_encrypts_and_stores_refresh_token():
+    cursor = _FakeCursor([("calendar-scope", NOW)])
+    service = CalendarOAuthService()
+    service._oauth = MagicMock()
+    service._oauth.decode_state.return_value = USER_ID
+    service._oauth.exchange_code.return_value = {
+        "refresh_token": "calendar-refresh",
+        "scope": "https://www.googleapis.com/auth/calendar.events",
+    }
 
     with (
         patch(
             "app.modules.calendar.service.get_db_connection",
             return_value=_FakeConn(cursor),
         ),
-        patch("app.modules.calendar.service.decrypt_token", return_value="gmail-refresh"),
+        patch("app.modules.calendar.service.encrypt_token", return_value="encrypted") as encrypt,
     ):
-        params = CalendarOAuthService()._grant_params(USER_ID)
+        result = service.complete_connection(state="s", code="c")
 
-    assert params == {"include_granted_scopes": "true", "refresh_token": "gmail-refresh"}
+    encrypt.assert_called_once_with("calendar-refresh")
+    assert cursor.executed[0][1] == (
+        USER_ID,
+        "encrypted",
+        "https://www.googleapis.com/auth/calendar.events",
+    )
+    assert result["connected"] is True
+
+
+def test_complete_connection_requires_refresh_token():
+    service = CalendarOAuthService()
+    service._oauth = MagicMock()
+    service._oauth.decode_state.return_value = USER_ID
+    service._oauth.exchange_code.return_value = {
+        "scope": "https://www.googleapis.com/auth/calendar.events",
+    }
+
+    with pytest.raises(CalendarOAuthError, match="refresh token"):
+        service.complete_connection(state="s", code="c")
 
 
 def test_complete_connection_rejects_missing_calendar_scope():
